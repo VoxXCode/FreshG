@@ -1,5 +1,5 @@
 import type { UserProfileDTO } from '@/data/dto/user.dto';
-import type { UserProfile } from '@/types/user';
+import type { UpdateUserProfileInput, UserProfile } from '@/types/user';
 
 export interface LoginCredentials {
   email: string;
@@ -21,5 +21,6 @@ export interface AuthContextValue {
   isLoading: boolean;
   login: (credentials: LoginCredentials) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
+  updateProfile: (updates: UpdateUserProfileInput) => Promise<void>;
 }
 

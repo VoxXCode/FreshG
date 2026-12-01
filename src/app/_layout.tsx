@@ -7,6 +7,8 @@ import * as Notifications from 'expo-notifications';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import BottomTabBar from '@/components/bottom-tab-bar';
 import { AuthProvider, useAuth } from '@/context/auth-context';
+import { PreferencesProvider, usePreferences } from '@/context/preferences-context';
+import { useAppState } from '@/hooks/use-app-state';
 
 LogBox.ignoreAllLogs(true);
 
@@ -32,6 +34,25 @@ function GlobalNotificationHandler() {
       subscription.remove();
     };
   }, [router]);
+
+  return null;
+}
+
+function GlobalLifecycleHandler() {
+  const { flushPreferences } = usePreferences();
+
+  useAppState({
+    onChange: (nextState, previousState) => {
+      console.log(`[AppState] Status berubah: ${previousState} -> ${nextState}`);
+    },
+    onBackground: () => {
+      console.log('[AppState] Aplikasi masuk background -> menyimpan preferensi...');
+      void flushPreferences();
+    },
+    onForeground: () => {
+      console.log('[AppState] Aplikasi kembali ke foreground (active).');
+    },
+  });
 
   return null;
 }
@@ -65,6 +86,7 @@ function MainNavigation() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
       <AuthNavigationGuard />
+      <GlobalLifecycleHandler />
       <GlobalNotificationHandler />
       <Tabs
         screenOptions={{
@@ -93,8 +115,10 @@ function MainNavigation() {
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <MainNavigation />
-    </AuthProvider>
+    <PreferencesProvider>
+      <AuthProvider>
+        <MainNavigation />
+      </AuthProvider>
+    </PreferencesProvider>
   );
 }

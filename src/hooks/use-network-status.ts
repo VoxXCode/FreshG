@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Platform } from 'react-native';
 import * as Network from 'expo-network';
+import { useAppState } from './use-app-state';
 
 let simulatedOffline = false;
 const listeners = new Set<(isOffline: boolean) => void>();
@@ -99,6 +100,12 @@ export function useNetworkStatus() {
       listeners.delete(simListener);
     };
   }, []);
+
+  useAppState({
+    onForeground: () => {
+      void checkConnection();
+    },
+  });
 
   return {
     isOnline,

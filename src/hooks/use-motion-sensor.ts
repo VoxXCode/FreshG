@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Vibration, Platform } from 'react-native';
 import { Accelerometer } from 'expo-sensors';
+import { useAppState } from './use-app-state';
 
 export interface AccelerometerPoint {
   x: number;
@@ -27,6 +28,7 @@ export function useMotionSensor({
   const [isShaking, setIsShaking] = useState<boolean>(false);
   const [shakeCount, setShakeCount] = useState<number>(0);
   const [isAvailable, setIsAvailable] = useState<boolean>(true);
+  const { isActive: isAppActive } = useAppState();
 
   const lastShakeTimeRef = useRef<number>(0);
   const onShakeRef = useRef(onShake);
@@ -105,7 +107,7 @@ setData({ x, y, z });
       }
     };
 
-    if (isActive) {
+    if (isActive && isAppActive) {
       void startSensor();
     }
 
@@ -115,7 +117,7 @@ setData({ x, y, z });
         subscription.remove();
       }
     };
-  }, [isActive, updateInterval, shakeThreshold, triggerShake]);
+  }, [isActive, isAppActive, updateInterval, shakeThreshold, triggerShake]);
 
   const simulateShake = useCallback(() => {
     setData({ x: 1.2, y: 1.6, z: 0.9 });

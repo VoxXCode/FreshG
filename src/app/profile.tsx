@@ -10,6 +10,7 @@ import {
   Platform,
   Modal,
   Pressable,
+  TextInput,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,6 +19,8 @@ import { Feather, MaterialIcons, MaterialCommunityIcons } from '@expo/vector-ico
 import { BottomTabInset } from '@/constants/theme';
 import { useUserProfile } from '@/hooks/use-user-profile';
 import { useAuth } from '@/hooks/use-auth';
+import { usePreferences } from '@/context/preferences-context';
+import { DEFAULT_AVATAR_URL } from '@/types/user';
 import { LoadingStateView, ErrorStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { useNetworkStatus, setSimulatedOffline } from '@/hooks/use-network-status';
@@ -25,15 +28,31 @@ import { setSimulatedError, getSimulatedError } from '@/data/services/api';
 
 type SimOption = 'normal' | 'offline' | '500' | '404' | 'timeout' | 'empty';
 
+const AVATAR_PRESETS = [
+  'https://lh3.googleusercontent.com/aida-public/AB6AXuADK4UOhZTZhdZSX974xercr3HyIPVmjdioeRC0jmokUu-jAVWyw6d_5n3MF4xa59BQi-w7DsWSZPIJNO41n0NhbFz9PTwKPIHD0ZAkr6hVT9woFxAukPtFJXnt6pECRrClQ0BUUfqbo9K6JJCYkjgC4SlgRpP4s6PpmGvmVymoNEK3WQTIRlucAXktoQVXCut1eyrDk-z-82tX0cqADvgkIJZFNBZQn2hUxn-juneH7_Y0T4hxy52o',
+  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&q=80',
+  'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&q=80',
+  'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400&q=80',
+];
+
 export default function ProfileScreen() {
   const router = useRouter();
-  const { logout } = useAuth();
-  const { data: user, loading, isRetrying, error, refetch } = useUserProfile();
+  const { user: authUser, updateProfile, logout } = useAuth();
+  const { data: apiUser, loading, isRetrying, error, refetch } = useUserProfile();
+  const {
+    preferences: { isDark, language: selectedLanguage },
+    setIsDark,
+    setLanguage: setSelectedLanguage,
+  } = usePreferences();
+  const user = authUser ?? apiUser;
 
-  const [isDark, setIsDark] = useState(false);
-  const [selectedLanguage, setSelectedLanguage] = useState<'Indonesia' | 'English'>('English');
   const [showSimModal, setShowSimModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editAvatarUrl, setEditAvatarUrl] = useState('');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
 
   const { simulatedOffline } = useNetworkStatus();
   const [activeSim, setActiveSim] = useState<SimOption>(() => {
@@ -92,9 +111,35 @@ export default function ProfileScreen() {
     );
   }
 
-  const avatarUrl = user?.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&q=80';
+  const avatarUrl = user?.avatarUrl || DEFAULT_AVATAR_URL;
   const displayName = user?.name || 'Ronald Richards';
   const displayEmail = user?.email || 'ronaldrichards@gmail.com';
+
+  const openEditProfile = () => {
+    setEditName(displayName);
+    setEditEmail(displayEmail);
+    setEditAvatarUrl(avatarUrl);
+    setShowEditProfileModal(true);
+  };
+
+  const handleSaveProfile = async () => {
+    if (!editName.trim()) {
+      Alert.alert('Nama Kosong', 'Silakan masukkan nama pengguna.');
+      return;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      await updateProfile({
+        name: editName.trim(),
+        email: editEmail.trim() || displayEmail,
+        avatarUrl: editAvatarUrl.trim() || avatarUrl,
+      });
+      setShowEditProfileModal(false);
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   return (
     <View style={s.root}>
@@ -111,7 +156,12 @@ export default function ProfileScreen() {
         contentContainerStyle={[s.scrollContent, { paddingBottom: BottomTabInset + 44 }]}
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.profileCard}>
+        <TouchableOpacity
+          style={s.profileCard}
+          activeOpacity={0.82}
+          onPress={openEditProfile}
+          accessibilityLabel="Edit Profil Pengguna"
+        >
           <Image
             source={{ uri: avatarUrl }}
             style={s.avatar}
@@ -125,7 +175,10 @@ export default function ProfileScreen() {
               {displayEmail}
             </Text>
           </View>
-        </View>
+          <View style={s.editBadge}>
+            <Feather name="edit-2" size={14} color="#064e3b" />
+          </View>
+        </TouchableOpacity>
 
         <View style={s.section}>
           <Text style={s.sectionTitle}>Account</Text>
@@ -133,7 +186,7 @@ export default function ProfileScreen() {
             <TouchableOpacity
               style={s.itemRow}
               activeOpacity={0.7}
-              onPress={() => Alert.alert('Kelola Profil', `Nama: ${displayName}\nEmail: ${displayEmail}\nID: ${user?.memberId || 'FG-8821'}`)}
+              onPress={openEditProfile}
             >
               <View style={s.itemLeft}>
                 <Feather name="user" size={19} color="#334155" style={s.itemIcon} />
@@ -388,6 +441,105 @@ export default function ProfileScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <Modal
+        visible={showEditProfileModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowEditProfileModal(false)}
+      >
+        <Pressable style={s.modalBackdrop} onPress={() => setShowEditProfileModal(false)}>
+          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
+            <View style={s.modalHeader}>
+              <View style={s.modalHeaderTitleRow}>
+                <Feather name="user" size={20} color="#064e3b" />
+                <Text style={s.modalTitle}>Kelola Profil</Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowEditProfileModal(false)}>
+                <Feather name="x" size={20} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={s.modalSubtext}>
+              Perubahan pada profil disimpan ke global state dan otomatis tersinkron ke Home, Profile, dan Settings.
+            </Text>
+
+            <View style={s.formGroup}>
+              <Text style={s.inputLabel}>Nama Lengkap</Text>
+              <TextInput
+                style={s.textInput}
+                value={editName}
+                onChangeText={setEditName}
+                placeholder="Masukkan nama lengkap"
+                placeholderTextColor="#94a3b8"
+              />
+            </View>
+
+            <View style={s.formGroup}>
+              <Text style={s.inputLabel}>Email</Text>
+              <TextInput
+                style={s.textInput}
+                value={editEmail}
+                onChangeText={setEditEmail}
+                placeholder="Masukkan email"
+                placeholderTextColor="#94a3b8"
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={s.formGroup}>
+              <Text style={s.inputLabel}>Pilih Foto Profil</Text>
+              <View style={s.avatarPresetRow}>
+                {AVATAR_PRESETS.map((presetUrl, idx) => {
+                  const isSelected = editAvatarUrl === presetUrl;
+                  return (
+                    <TouchableOpacity
+                      key={idx}
+                      style={[s.avatarPresetBtn, isSelected && s.avatarPresetBtnActive]}
+                      activeOpacity={0.8}
+                      onPress={() => setEditAvatarUrl(presetUrl)}
+                    >
+                      <Image
+                        source={{ uri: presetUrl }}
+                        style={s.avatarPresetImg}
+                        contentFit="cover"
+                      />
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <TextInput
+                style={[s.textInput, { marginTop: 8 }]}
+                value={editAvatarUrl}
+                onChangeText={setEditAvatarUrl}
+                placeholder="Atau tempel URL foto profil"
+                placeholderTextColor="#94a3b8"
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={s.modalActionsRow}>
+              <TouchableOpacity
+                style={s.cancelBtn}
+                onPress={() => setShowEditProfileModal(false)}
+                disabled={isSavingProfile}
+              >
+                <Text style={s.cancelBtnText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.saveBtn}
+                onPress={() => void handleSaveProfile()}
+                disabled={isSavingProfile}
+              >
+                <Text style={s.saveBtnText}>
+                  {isSavingProfile ? 'Menyimpan...' : 'Simpan'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -452,6 +604,16 @@ const s = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     gap: 4,
+  },
+  editBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   userName: {
     fontSize: 17,
@@ -610,5 +772,75 @@ const s = StyleSheet.create({
     fontSize: 13,
     color: '#475569',
     lineHeight: 20,
+  },
+  formGroup: {
+    marginBottom: 12,
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+    marginBottom: 6,
+  },
+  textInput: {
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+    color: '#0f172a',
+  },
+  avatarPresetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  avatarPresetBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    padding: 2,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    overflow: 'hidden',
+  },
+  avatarPresetBtnActive: {
+    borderColor: '#16a34a',
+  },
+  avatarPresetImg: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 22,
+  },
+  modalActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+  },
+  cancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+  },
+  cancelBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  saveBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#16a34a',
+    alignItems: 'center',
+  },
+  saveBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#ffffff',
   },
 });

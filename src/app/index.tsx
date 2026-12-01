@@ -25,7 +25,10 @@ import {
   type Category,
   getDaysUntilExpiry,
 } from '@/types/ingredient';
+import { DEFAULT_AVATAR_URL } from '@/types/user';
 import { BottomTabInset } from '@/constants/theme';
+import { useAuth } from '@/hooks/use-auth';
+import { usePreferences } from '@/context/preferences-context';
 import { useIngredients } from '@/hooks/use-ingredients';
 import { ApiStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
@@ -233,20 +236,23 @@ const CIRCULAR_CATEGORIES: CategoryItem[] = [
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { user } = useAuth();
+  const {
+    preferences: { favoriteTipIds: favorites },
+    toggleFavoriteTip: toggleFavorite,
+  } = usePreferences();
   const { data, loading, isRetrying, error, refetch } = useIngredients();
+
+  const profileAvatarUrl = user?.avatarUrl || DEFAULT_AVATAR_URL;
+  const profileName = user?.name || 'Pengguna';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('see_all');
-  const [favorites, setFavorites] = useState<Record<string, boolean>>({});
 
   const urgentCount = useMemo(() => {
     if (!data) return 0;
     return data.filter(i => i.status === 'active' && getDaysUntilExpiry(i.expiryDate) <= 2).length;
   }, [data]);
-
-  const toggleFavorite = (id: string) => {
-    setFavorites(prev => ({ ...prev, [id]: !prev[id] }));
-  };
 
   const apiRecipeTips = useMemo<RecipeTip[]>(() => {
     if (!data) return [];
@@ -324,29 +330,45 @@ export default function HomeScreen() {
       <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
 
       <SafeAreaView edges={['top']} style={s.topSafeArea}>
-        <TouchableOpacity
-          style={s.locationBar}
-          activeOpacity={0.7}
-          onPress={() => router.push('/lokasi')}
-          accessibilityLabel="Pilih Lokasi"
-        >
-          <View style={s.locationLeft}>
+        <View style={s.locationBar}>
+          <TouchableOpacity
+            style={s.locationLeft}
+            activeOpacity={0.7}
+            onPress={() => router.push('/lokasi')}
+            accessibilityLabel="Pilih Lokasi"
+          >
             <MaterialIcons name="location-on" size={17} color={C.primary} />
             <Text style={s.locationText} numberOfLines={1}>
               Add your location first
             </Text>
             <Feather name="chevron-right" size={15} color={C.textSecondary} />
-          </View>
-        </TouchableOpacity>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={s.userGreetingPill}
+            activeOpacity={0.75}
+            onPress={() => router.push('/profile')}
+            accessibilityLabel={`Akun ${profileName}`}
+          >
+            <Text style={s.userGreetingText} numberOfLines={1}>
+              Halo, {profileName}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
         <View style={s.searchRow}>
           <TouchableOpacity
-            style={s.filterBtn}
+            style={s.profileAvatarBtn}
             activeOpacity={0.8}
-            onPress={() => setSelectedCategory('see_all')}
-            accessibilityLabel="Filter Kategori"
+            onPress={() => router.push('/profile')}
+            accessibilityLabel={`Foto Profil ${profileName}`}
           >
-            <Feather name="sliders" size={17} color={C.primary} />
+            <Image
+              source={{ uri: profileAvatarUrl }}
+              style={s.profileAvatarImg}
+              contentFit="cover"
+              transition={200}
+            />
           </TouchableOpacity>
 
           <View style={s.searchContainer}>
@@ -610,6 +632,10 @@ const s = StyleSheet.create({
   },
 
   locationBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
     paddingHorizontal: 16,
     paddingTop: 8,
     paddingBottom: 8,
@@ -618,11 +644,26 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
   },
   locationText: {
     fontSize: 13,
     fontWeight: '700',
     color: C.textPrimary,
+  },
+  userGreetingPill: {
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    borderRadius: 99,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    maxWidth: '45%',
+  },
+  userGreetingText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: C.primaryDark,
   },
 
   searchRow: {
@@ -632,15 +673,20 @@ const s = StyleSheet.create({
     gap: 8,
     marginTop: 2,
   },
-  filterBtn: {
+  profileAvatarBtn: {
     width: 42,
     height: 42,
-    borderRadius: 12,
-    borderWidth: 1.2,
+    borderRadius: 21,
+    borderWidth: 1.5,
     borderColor: '#bbf7d0',
     backgroundColor: '#f0fdf4',
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  profileAvatarImg: {
+    width: '100%',
+    height: '100%',
   },
   searchContainer: {
     flex: 1,

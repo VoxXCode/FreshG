@@ -1,0 +1,122 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_PREFERENCES,
+  preferencesStorage,
+  type AppLanguage,
+  type AppPreferences,
+  type NotificationPreferences,
+} from '@/utils/preferences-storage';
+
+interface PreferencesContextValue {
+  preferences: AppPreferences;
+  isHydrated: boolean;
+  setIsDark: (updater: boolean | ((prev: boolean) => boolean)) => void;
+  setLanguage: (updater: AppLanguage | ((prev: AppLanguage) => AppLanguage)) => void;
+  setNotificationSetting: (key: keyof NotificationPreferences, value: boolean) => void;
+  toggleFavoriteTip: (id: string) => void;
+  flushPreferences: () => Promise<void>;
+}
+
+const PreferencesContext = createContext<PreferencesContextValue | null>(null);
+
+export function PreferencesProvider({ children }: { children: React.ReactNode }) {
+  const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  const preferencesRef = useRef<AppPreferences>(DEFAULT_PREFERENCES);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const hydratePreferences = async () => {
+      const stored = await preferencesStorage.load();
+      if (!isMounted) return;
+      preferencesRef.current = stored;
+      setPreferences(stored);
+      setIsHydrated(true);
+      console.log('[Preferences] Rehydration selesai dari AsyncStorage.');
+    };
+
+    void hydratePreferences();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const updateAndPersist = useCallback((computeNext: (prev: AppPreferences) => AppPreferences) => {
+    const next = computeNext(preferencesRef.current);
+    preferencesRef.current = next;
+    setPreferences(next);
+    void preferencesStorage.save(next);
+  }, []);
+
+  const setIsDark = useCallback(
+    (updater: boolean | ((prev: boolean) => boolean)) => {
+      updateAndPersist((prev) => ({
+        ...prev,
+        isDark: typeof updater === 'function' ? updater(prev.isDark) : updater,
+      }));
+    },
+    [updateAndPersist]
+  );
+
+  const setLanguage = useCallback(
+    (updater: AppLanguage | ((prev: AppLanguage) => AppLanguage)) => {
+      updateAndPersist((prev) => ({
+        ...prev,
+        language: typeof updater === 'function' ? updater(prev.language) : updater,
+      }));
+    },
+    [updateAndPersist]
+  );
+
+  const setNotificationSetting = useCallback(
+    (key: keyof NotificationPreferences, value: boolean) => {
+      updateAndPersist((prev) => ({
+        ...prev,
+        notifications: {
+          ...prev.notifications,
+          [key]: value,
+        },
+      }));
+    },
+    [updateAndPersist]
+  );
+
+  const toggleFavoriteTip = useCallback(
+    (id: string) => {
+      updateAndPersist((prev) => ({
+        ...prev,
+        favoriteTipIds: {
+          ...prev.favoriteTipIds,
+          [id]: !prev.favoriteTipIds[id],
+        },
+      }));
+    },
+    [updateAndPersist]
+  );
+
+  const flushPreferences = useCallback(async () => {
+    await preferencesStorage.save(preferencesRef.current);
+  }, []);
+
+  const value: PreferencesContextValue = {
+    preferences,
+    isHydrated,
+    setIsDark,
+    setLanguage,
+    setNotificationSetting,
+    toggleFavoriteTip,
+    flushPreferences,
+  };
+
+  return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;
+}
+
+export function usePreferences(): PreferencesContextValue {
+  const context = useContext(PreferencesContext);
+  if (!context) {
+    throw new Error('usePreferences must be used within a PreferencesProvider');
+  }
+  return context;
+}

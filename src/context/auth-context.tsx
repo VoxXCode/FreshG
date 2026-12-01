@@ -1,9 +1,9 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { authStorage } from '@/utils/auth-storage';
 import { api } from '@/data/services/api';
 import { toUserProfile } from '@/data/mappers/user.mapper';
 import type { AuthContextValue, LoginCredentials } from '@/types/auth';
-import type { UserProfile } from '@/types/user';
+import type { UpdateUserProfileInput, UserProfile } from '@/types/user';
 import type { UserProfileDTO } from '@/data/dto/user.dto';
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -11,8 +11,13 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [rawUser, setRawUser] = useState<UserProfileDTO | null>(null);
+  const rawUserRef = useRef<UserProfileDTO | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+
+  useEffect(() => {
+    rawUserRef.current = rawUser;
+  }, [rawUser]);
 
   useEffect(() => {
     let isMounted = true;
@@ -87,6 +92,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const updateProfile = useCallback(
+    async (updates: UpdateUserProfileInput): Promise<void> => {
+      const nextName = updates.name?.trim();
+      const nextEmail = updates.email?.trim();
+      const nextAvatarUrl = updates.avatarUrl?.trim();
+
+      setUser((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          ...(nextName ? { name: nextName } : {}),
+          ...(nextEmail ? { email: nextEmail } : {}),
+          ...(nextAvatarUrl ? { avatarUrl: nextAvatarUrl } : {}),
+        };
+      });
+
+      const currentRaw = rawUserRef.current;
+      if (currentRaw) {
+        const updatedRawUser: UserProfileDTO = {
+          ...currentRaw,
+          ...(nextName ? { full_name: nextName } : {}),
+          ...(nextEmail ? { email: nextEmail } : {}),
+          ...(nextAvatarUrl ? { avatar_url: nextAvatarUrl } : {}),
+        };
+        rawUserRef.current = updatedRawUser;
+        setRawUser(updatedRawUser);
+        await authStorage.setStoredUser(updatedRawUser);
+      }
+    },
+    []
+  );
+
   const value: AuthContextValue = {
     user,
     rawUser,
@@ -95,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isLoading,
     login,
     logout,
+    updateProfile,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -11,18 +11,33 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { BottomTabInset } from '@/constants/theme';
+import { useAuth } from '@/hooks/use-auth';
+import { usePreferences } from '@/context/preferences-context';
+import { DEFAULT_AVATAR_URL } from '@/types/user';
 
 export default function SettingNotifikasiScreen() {
   const router = useRouter();
+  const { user } = useAuth();
+  const {
+    preferences: { notifications },
+    setNotificationSetting,
+  } = usePreferences();
 
-  const [generalNotif, setGeneralNotif] = useState(true);
-  const [sound, setSound] = useState(true);
-  const [vibrate, setVibrate] = useState(false);
-  const [stockAlerts, setStockAlerts] = useState(true);
-  const [recipeTips, setRecipeTips] = useState(true);
-  const [shoppingReminder, setShoppingReminder] = useState(false);
+  const avatarUrl = user?.avatarUrl || DEFAULT_AVATAR_URL;
+  const displayName = user?.name || 'Pengguna';
+  const displayEmail = user?.email || 'pengguna@freshg.app';
+
+  const {
+    generalNotif,
+    sound,
+    vibrate,
+    stockAlerts,
+    recipeTips,
+    shoppingReminder,
+  } = notifications;
 
   const SETTING_ITEMS = [
     {
@@ -31,7 +46,7 @@ export default function SettingNotifikasiScreen() {
       title: 'Notifikasi Umum',
       subtitle: 'Terima informasi penting dan pembaruan sistem aplikasi',
       value: generalNotif,
-      setter: setGeneralNotif,
+      setter: (val: boolean) => setNotificationSetting('generalNotif', val),
     },
     {
       id: 'sound',
@@ -39,7 +54,7 @@ export default function SettingNotifikasiScreen() {
       title: 'Suara Notifikasi',
       subtitle: 'Bunyikan nada saat ada peringatan atau pesan baru',
       value: sound,
-      setter: setSound,
+      setter: (val: boolean) => setNotificationSetting('sound', val),
     },
     {
       id: 'vibrate',
@@ -47,7 +62,7 @@ export default function SettingNotifikasiScreen() {
       title: 'Getaran',
       subtitle: 'Getar perangkat saat notifikasi push masuk',
       value: vibrate,
-      setter: setVibrate,
+      setter: (val: boolean) => setNotificationSetting('vibrate', val),
     },
     {
       id: 'stock',
@@ -55,7 +70,7 @@ export default function SettingNotifikasiScreen() {
       title: 'Peringatan Stok & Kedaluwarsa',
       subtitle: 'Peringatan bahan makanan yang mendekati masa kedaluwarsa ≤2 hari',
       value: stockAlerts,
-      setter: setStockAlerts,
+      setter: (val: boolean) => setNotificationSetting('stockAlerts', val),
     },
     {
       id: 'recipes',
@@ -63,7 +78,7 @@ export default function SettingNotifikasiScreen() {
       title: 'Rekomendasi Resep Harian',
       subtitle: 'Ide kreasi masakan otomatis dari bahan sisa kulkas Anda',
       value: recipeTips,
-      setter: setRecipeTips,
+      setter: (val: boolean) => setNotificationSetting('recipeTips', val),
     },
     {
       id: 'shopping',
@@ -71,7 +86,7 @@ export default function SettingNotifikasiScreen() {
       title: 'Pengingat Belanja Mingguan',
       subtitle: 'Pengingat rutin untuk mengecek checklist bahan belanjaan',
       value: shoppingReminder,
-      setter: setShoppingReminder,
+      setter: (val: boolean) => setNotificationSetting('shoppingReminder', val),
     },
   ];
 
@@ -99,6 +114,29 @@ export default function SettingNotifikasiScreen() {
         contentContainerStyle={[s.scrollContent, { paddingBottom: BottomTabInset + 40 }]}
         showsVerticalScrollIndicator={false}
       >
+        <View style={s.accountBanner}>
+          <Image
+            source={{ uri: avatarUrl }}
+            style={s.accountAvatar}
+            contentFit="cover"
+          />
+          <View style={s.accountInfo}>
+            <Text style={s.accountName} numberOfLines={1}>
+              {displayName}
+            </Text>
+            <Text style={s.accountEmail} numberOfLines={1}>
+              {displayEmail}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={s.accountLinkBtn}
+            activeOpacity={0.75}
+            onPress={() => router.push('/profile')}
+          >
+            <Text style={s.accountLinkText}>Profil</Text>
+          </TouchableOpacity>
+        </View>
+
         <Text style={s.sectionHeader}>PREFERENSI PEMBERITAHUAN</Text>
 
         <View style={s.groupCard}>
@@ -187,6 +225,48 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 16,
     gap: 12,
+  },
+  accountBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    borderRadius: 18,
+    padding: 12,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+  },
+  accountAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#e2e8f0',
+  },
+  accountInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  accountName: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  accountEmail: {
+    fontSize: 12,
+    color: '#64748b',
+  },
+  accountLinkBtn: {
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  accountLinkText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#064e3b',
   },
   sectionHeader: {
     fontSize: 12,
