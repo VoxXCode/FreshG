@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -130,12 +130,28 @@ export default function NotificationScreen() {
 
   const [showMenuModal, setShowMenuModal] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleCopyToken = () => {
     if (expoPushToken) {
       Clipboard.setString(expoPushToken);
       setCopiedToken(true);
-      setTimeout(() => setCopiedToken(false), 2000);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedToken(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } else {
       Alert.alert('Info', 'Push Token simulator aktif.');
     }

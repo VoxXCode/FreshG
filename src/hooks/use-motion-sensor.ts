@@ -32,6 +32,9 @@ export function useMotionSensor({
 
   const lastShakeTimeRef = useRef<number>(0);
   const onShakeRef = useRef(onShake);
+  const shakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const simTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef<boolean>(true);
 
   useEffect(() => {
     onShakeRef.current = onShake;
@@ -56,8 +59,14 @@ export function useMotionSensor({
       onShakeRef.current();
     }
 
-    setTimeout(() => {
-      setIsShaking(false);
+    if (shakeTimerRef.current) {
+      clearTimeout(shakeTimerRef.current);
+    }
+    shakeTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        setIsShaking(false);
+      }
+      shakeTimerRef.current = null;
     }, 600);
   }, []);
 
@@ -119,11 +128,32 @@ setData({ x, y, z });
     };
   }, [isActive, isAppActive, updateInterval, shakeThreshold, triggerShake]);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (shakeTimerRef.current) {
+        clearTimeout(shakeTimerRef.current);
+        shakeTimerRef.current = null;
+      }
+      if (simTimerRef.current) {
+        clearTimeout(simTimerRef.current);
+        simTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const simulateShake = useCallback(() => {
     setData({ x: 1.2, y: 1.6, z: 0.9 });
     triggerShake();
-    setTimeout(() => {
-      setData({ x: 0.05, y: 0.98, z: 0.12 });
+    if (simTimerRef.current) {
+      clearTimeout(simTimerRef.current);
+    }
+    simTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        setData({ x: 0.05, y: 0.98, z: 0.12 });
+      }
+      simTimerRef.current = null;
     }, 400);
   }, [triggerShake]);
 

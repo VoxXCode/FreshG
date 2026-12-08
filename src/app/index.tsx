@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -234,6 +234,122 @@ const CIRCULAR_CATEGORIES: CategoryItem[] = [
   },
 ];
 
+const CategoryCircleItem = React.memo(function CategoryCircleItem({
+  cat,
+  isActive,
+  onSelect,
+}: {
+  cat: CategoryItem;
+  isActive: boolean;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={s.categoryItem}
+      activeOpacity={0.75}
+      onPress={() => onSelect(cat.id)}
+    >
+      <View
+        style={[
+          s.categoryCircle,
+          { backgroundColor: cat.bgColor },
+          isActive ? s.categoryCircleActive : cat.id === 'see_all' ? s.categoryCircleSeeAll : null,
+        ]}
+      >
+        {cat.iconType === 'material' ? (
+          <MaterialIcons
+            name={cat.iconName as any}
+            size={24}
+            color={cat.iconColor}
+          />
+        ) : (
+          <MaterialCommunityIcons
+            name={cat.iconName as any}
+            size={24}
+            color={cat.iconColor}
+          />
+        )}
+      </View>
+      <Text
+        style={[
+          s.categoryLabel,
+          isActive && { color: C.primary, fontWeight: '700' },
+        ]}
+      >
+        {cat.name}
+      </Text>
+    </TouchableOpacity>
+  );
+});
+
+const RecipeTipCard = React.memo(function RecipeTipCard({
+  tip,
+  isFav,
+  onOpen,
+  onToggleFavorite,
+}: {
+  tip: RecipeTip;
+  isFav: boolean;
+  onOpen: (tip: RecipeTip) => void;
+  onToggleFavorite: (id: string) => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={s.productCard}
+      activeOpacity={0.88}
+      onPress={() => onOpen(tip)}
+    >
+      <View style={s.cardImageWrap}>
+        <Image
+          source={{ uri: tip.imageUrl }}
+          style={s.cardImage}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={200}
+        />
+        <TouchableOpacity
+          style={s.favButton}
+          activeOpacity={0.8}
+          onPress={() => onToggleFavorite(tip.id)}
+          accessibilityLabel="Favorit"
+        >
+          <Ionicons
+            name={isFav ? 'heart' : 'heart-outline'}
+            size={15}
+            color={isFav ? C.accentRed : '#64748b'}
+          />
+        </TouchableOpacity>
+      </View>
+
+      <View style={s.tagsRow}>
+        <View style={s.ratingBadge}>
+          <Ionicons name="star" size={10} color="#ca8a04" />
+          <Text style={s.ratingText}>
+            {tip.rating} ({tip.reviewsCount})
+          </Text>
+        </View>
+        <View style={s.timeBadge}>
+          <Ionicons name="time-outline" size={10} color={C.primary} />
+          <Text style={s.timeText}>{tip.cookTime}</Text>
+        </View>
+      </View>
+
+      <Text style={s.productName} numberOfLines={1}>
+        {tip.name}
+      </Text>
+
+      <View style={s.cardFooter}>
+        <Text style={s.savingText} numberOfLines={1}>
+          {tip.savingLabel}
+        </Text>
+        <View style={s.btnAction}>
+          <MaterialCommunityIcons name="silverware-fork-knife" size={14} color={C.primary} />
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
 export default function HomeScreen() {
   const router = useRouter();
   const { user } = useAuth();
@@ -311,7 +427,7 @@ export default function HomeScreen() {
     return pairs;
   }, [filteredTips]);
 
-  const handleOpenRecipeTip = (tip: RecipeTip) => {
+  const handleOpenRecipeTip = useCallback((tip: RecipeTip) => {
     Alert.alert(
       tip.name,
       `💡 Tips Pengolahan Bahan Sisa:\n${tip.tipMessage}\n\n🥗 Bahan yang Dimanfaatkan:\n${tip.usedIngredients}\n\n⏱ Estimasi Memasak: ${tip.cookTime}\n💰 Potensi Hemat: ${tip.savingLabel}`,
@@ -323,7 +439,15 @@ export default function HomeScreen() {
         },
       ]
     );
-  };
+  }, [router]);
+
+  const handleSelectCategory = useCallback((id: string) => {
+    setSelectedCategory(id);
+  }, []);
+
+  const handleToggleFavorite = useCallback((id: string) => {
+    toggleFavorite(id);
+  }, [toggleFavorite]);
 
   return (
     <View style={s.root}>
@@ -468,47 +592,14 @@ export default function HomeScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={s.categoriesScroll}
           >
-            {CIRCULAR_CATEGORIES.map(cat => {
-              const isActive = selectedCategory === cat.id;
-              return (
-                <TouchableOpacity
-                  key={cat.id}
-                  style={s.categoryItem}
-                  activeOpacity={0.75}
-                  onPress={() => setSelectedCategory(cat.id)}
-                >
-                  <View
-                    style={[
-                      s.categoryCircle,
-                      { backgroundColor: cat.bgColor },
-                      isActive ? s.categoryCircleActive : cat.id === 'see_all' ? s.categoryCircleSeeAll : null,
-                    ]}
-                  >
-                    {cat.iconType === 'material' ? (
-                      <MaterialIcons
-                        name={cat.iconName as any}
-                        size={24}
-                        color={cat.iconColor}
-                      />
-                    ) : (
-                      <MaterialCommunityIcons
-                        name={cat.iconName as any}
-                        size={24}
-                        color={cat.iconColor}
-                      />
-                    )}
-                  </View>
-                  <Text
-                    style={[
-                      s.categoryLabel,
-                      isActive && { color: C.primary, fontWeight: '700' },
-                    ]}
-                  >
-                    {cat.name}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+            {CIRCULAR_CATEGORIES.map(cat => (
+              <CategoryCircleItem
+                key={cat.id}
+                cat={cat}
+                isActive={selectedCategory === cat.id}
+                onSelect={handleSelectCategory}
+              />
+            ))}
           </ScrollView>
         </View>
 
@@ -544,64 +635,15 @@ export default function HomeScreen() {
             <View style={s.gridContainer}>
               {tipPairs.map((pair, rowIndex) => (
                 <View key={rowIndex} style={s.cardRow}>
-                  {pair.map(tip => {
-                    const isFav = !!favorites[tip.id];
-                    return (
-                      <TouchableOpacity
-                        key={tip.id}
-                        style={s.productCard}
-                        activeOpacity={0.88}
-                        onPress={() => handleOpenRecipeTip(tip)}
-                      >
-                        <View style={s.cardImageWrap}>
-                          <Image
-                            source={{ uri: tip.imageUrl }}
-                            style={s.cardImage}
-                            contentFit="cover"
-                            transition={200}
-                          />
-                          <TouchableOpacity
-                            style={s.favButton}
-                            activeOpacity={0.8}
-                            onPress={() => toggleFavorite(tip.id)}
-                            accessibilityLabel="Favorit"
-                          >
-                            <Ionicons
-                              name={isFav ? 'heart' : 'heart-outline'}
-                              size={15}
-                              color={isFav ? C.accentRed : '#64748b'}
-                            />
-                          </TouchableOpacity>
-                        </View>
-
-                        <View style={s.tagsRow}>
-                          <View style={s.ratingBadge}>
-                            <Ionicons name="star" size={10} color="#ca8a04" />
-                            <Text style={s.ratingText}>
-                              {tip.rating} ({tip.reviewsCount})
-                            </Text>
-                          </View>
-                          <View style={s.timeBadge}>
-                            <Ionicons name="time-outline" size={10} color={C.primary} />
-                            <Text style={s.timeText}>{tip.cookTime}</Text>
-                          </View>
-                        </View>
-
-                        <Text style={s.productName} numberOfLines={1}>
-                          {tip.name}
-                        </Text>
-
-                        <View style={s.cardFooter}>
-                          <Text style={s.savingText} numberOfLines={1}>
-                            {tip.savingLabel}
-                          </Text>
-                          <View style={s.btnAction}>
-                            <MaterialCommunityIcons name="silverware-fork-knife" size={14} color={C.primary} />
-                          </View>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
+                  {pair.map(tip => (
+                    <RecipeTipCard
+                      key={tip.id}
+                      tip={tip}
+                      isFav={!!favorites[tip.id]}
+                      onOpen={handleOpenRecipeTip}
+                      onToggleFavorite={handleToggleFavorite}
+                    />
+                  ))}
                   {pair.length === 1 && <View style={[s.productCard, { opacity: 0 }]} />}
                 </View>
               ))}

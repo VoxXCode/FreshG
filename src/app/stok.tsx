@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -115,6 +115,60 @@ function getIngredientVisual(name: string, category: Category): IngredientVisual
   }
 }
 
+const IngredientCard = React.memo(function IngredientCard({
+  item,
+  onSelect,
+}: {
+  item: Ingredient;
+  onSelect: (item: Ingredient) => void;
+}) {
+  const visual = getIngredientVisual(item.name, item.category);
+  const daysLeft = getDaysUntilExpiry(item.expiryDate);
+  const isUrgent = daysLeft <= 2;
+
+  let timeLabel = `${daysLeft} Hari`;
+  if (daysLeft < 0) timeLabel = 'Kedaluwarsa';
+  else if (daysLeft === 0) timeLabel = 'Hari ini';
+
+  return (
+    <TouchableOpacity
+      style={s.card}
+      activeOpacity={0.85}
+      onPress={() => onSelect(item)}
+    >
+      <View style={[s.cardThumbnail, { backgroundColor: visual.bg }]}>
+        <MaterialCommunityIcons
+          name={visual.iconName}
+          size={28}
+          color={visual.iconColor}
+        />
+      </View>
+
+      <View style={s.cardMiddle}>
+        <Text style={s.cardTitle} numberOfLines={1}>
+          {item.name}
+        </Text>
+        <View style={s.cardMetaRow}>
+          <MaterialIcons
+            name="access-time"
+            size={13}
+            color={isUrgent ? '#ef4444' : '#64748b'}
+          />
+          <Text style={[s.cardMetaText, isUrgent && s.cardMetaTextAlert]}>
+            {timeLabel}
+          </Text>
+          <Text style={s.cardMetaDot}>•</Text>
+          <Text style={s.cardMetaText}>
+            {item.storageLocation}{item.quantity ? ` (${item.quantity})` : ''}
+          </Text>
+        </View>
+      </View>
+
+      <MaterialIcons name="chevron-right" size={24} color="#94a3b8" />
+    </TouchableOpacity>
+  );
+});
+
 export default function StokScreen() {
   const router = useRouter();
   const { data, loading, isRetrying, error, refetch } = useIngredients();
@@ -182,16 +236,20 @@ export default function StokScreen() {
     return list;
   }, [activeIngredients, activeTab, searchQuery]);
 
-const handleOpenEdit = (item: Ingredient) => {
+  const handleSelectDetail = useCallback((item: Ingredient) => {
+    setSelectedItemForDetail(item);
+  }, []);
+
+  const handleOpenEdit = useCallback((item: Ingredient) => {
     setEditingItem(item);
     setEditForm({
       name: item.name,
       quantity: item.quantity ?? '',
       storageLocation: item.storageLocation,
     });
-  };
+  }, []);
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = useCallback(() => {
     if (!editingItem) return;
     if (!editForm.name.trim()) {
       Alert.alert('Perhatian', 'Nama bahan tidak boleh kosong.');
@@ -206,9 +264,9 @@ const handleOpenEdit = (item: Ingredient) => {
       },
     }));
     setEditingItem(null);
-  };
+  }, [editingItem, editForm]);
 
-  const handleDelete = (item: Ingredient) => {
+  const handleDelete = useCallback((item: Ingredient) => {
     if (Platform.OS === 'web') {
       const ok = window.confirm(`Apakah Anda yakin ingin menghapus "${item.name}" dari stok?`);
       if (ok) {
@@ -231,9 +289,9 @@ const handleOpenEdit = (item: Ingredient) => {
         },
       ]
     );
-  };
+  }, []);
 
-  const handleUse = (item: Ingredient) => {
+  const handleUse = useCallback((item: Ingredient) => {
     if (Platform.OS === 'web') {
       const ok = window.confirm(`Bahan "${item.name}" sudah digunakan untuk memasak?`);
       if (ok) {
@@ -255,7 +313,7 @@ const handleOpenEdit = (item: Ingredient) => {
         },
       ]
     );
-  };
+  }, []);
 
   return (
     <View style={s.root}>
@@ -350,54 +408,13 @@ const handleOpenEdit = (item: Ingredient) => {
           }
           onRetry={refetch}
         >
-          {filteredIngredients.map(item => {
-            const visual = getIngredientVisual(item.name, item.category);
-            const daysLeft = getDaysUntilExpiry(item.expiryDate);
-            const isUrgent = daysLeft <= 2;
-
-            let timeLabel = `${daysLeft} Hari`;
-            if (daysLeft < 0) timeLabel = 'Kedaluwarsa';
-            else if (daysLeft === 0) timeLabel = 'Hari ini';
-
-            return (
-              <TouchableOpacity
-                key={item.id}
-                style={s.card}
-                activeOpacity={0.85}
-                onPress={() => setSelectedItemForDetail(item)}
-              >
-                <View style={[s.cardThumbnail, { backgroundColor: visual.bg }]}>
-                  <MaterialCommunityIcons
-                    name={visual.iconName}
-                    size={28}
-                    color={visual.iconColor}
-                  />
-                </View>
-
-                <View style={s.cardMiddle}>
-                  <Text style={s.cardTitle} numberOfLines={1}>
-                    {item.name}
-                  </Text>
-                  <View style={s.cardMetaRow}>
-                    <MaterialIcons
-                      name="access-time"
-                      size={13}
-                      color={isUrgent ? '#ef4444' : '#64748b'}
-                    />
-                    <Text style={[s.cardMetaText, isUrgent && s.cardMetaTextAlert]}>
-                      {timeLabel}
-                    </Text>
-                    <Text style={s.cardMetaDot}>•</Text>
-                    <Text style={s.cardMetaText}>
-                      {item.storageLocation}{item.quantity ? ` (${item.quantity})` : ''}
-                    </Text>
-                  </View>
-                </View>
-
-                <MaterialIcons name="chevron-right" size={24} color="#94a3b8" />
-              </TouchableOpacity>
-            );
-          })}
+          {filteredIngredients.map(item => (
+            <IngredientCard
+              key={item.id}
+              item={item}
+              onSelect={handleSelectDetail}
+            />
+          ))}
         </ApiStateView>
       </ScrollView>
 

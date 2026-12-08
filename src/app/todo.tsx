@@ -50,6 +50,66 @@ const FRESH_TITLES: Record<number, string> = {
   10: 'Beli Daun Kemangi & Jeruk Nipis',
 };
 
+const TodoRowCard = React.memo(function TodoRowCard({
+  item,
+  isUpdating,
+  onToggle,
+  onDelete,
+}: {
+  item: TodoItem;
+  isUpdating: boolean;
+  onToggle: (item: TodoItem) => void;
+  onDelete: (item: TodoItem) => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={[s.card, item.completed && s.cardCompleted]}
+      activeOpacity={0.75}
+      onPress={() => onToggle(item)}
+    >
+      <TouchableOpacity
+        style={s.checkBtn}
+        onPress={() => onToggle(item)}
+        disabled={isUpdating}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        accessibilityLabel={item.completed ? 'Tandai belum selesai' : 'Tandai selesai'}
+      >
+        {isUpdating ? (
+          <ActivityIndicator size="small" color="#064e3b" />
+        ) : (
+          <MaterialCommunityIcons
+            name={
+              item.completed
+                ? 'checkbox-marked-circle'
+                : 'checkbox-blank-circle-outline'
+            }
+            size={25}
+            color={item.completed ? '#16a34a' : '#cbd5e1'}
+          />
+        )}
+      </TouchableOpacity>
+
+      <View style={s.cardMiddle}>
+        <Text
+          style={[s.cardTitle, item.completed && s.cardTitleCompleted]}
+          numberOfLines={2}
+        >
+          {item.title}
+        </Text>
+      </View>
+
+      <TouchableOpacity
+        style={s.trashBtn}
+        onPress={() => onDelete(item)}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        accessibilityLabel="Hapus item"
+      >
+        <MaterialIcons name="delete-outline" size={22} color="#ef4444" />
+      </TouchableOpacity>
+    </TouchableOpacity>
+  );
+});
+
 export default function TodoAsyncScreen() {
 
   const [todos, setTodos] = useState<TodoItem[]>([]);
@@ -189,7 +249,7 @@ export default function TodoAsyncScreen() {
     }
   };
 
-  const handleToggleTodo = async (item: TodoItem) => {
+  const handleToggleTodo = useCallback(async (item: TodoItem) => {
     const newStatus = !item.completed;
     setUpdatingId(item.id);
 
@@ -204,9 +264,9 @@ export default function TodoAsyncScreen() {
     } finally {
       setUpdatingId(null);
     }
-  };
+  }, [combineWithLocal, deletedIds, rawServerTodos, statusOverrides, userCreatedTodos]);
 
-  const executeDelete = async (item: TodoItem) => {
+  const executeDelete = useCallback(async (item: TodoItem) => {
     const nextDeleted = [...deletedIds, item.id];
     setDeletedIds(nextDeleted);
     setUserCreatedTodos(prev => prev.filter(t => t.id !== item.id));
@@ -222,9 +282,9 @@ export default function TodoAsyncScreen() {
         Alert.alert('Perhatian', msg);
       }
     }
-  };
+  }, [deletedIds]);
 
-  const handleDeleteTodo = (item: TodoItem) => {
+  const handleDeleteTodo = useCallback((item: TodoItem) => {
     if (Platform.OS === 'web') {
       const ok = window.confirm(`Hapus "${item.title}" dari daftar belanja?`);
       if (ok) {
@@ -243,7 +303,21 @@ export default function TodoAsyncScreen() {
         },
       },
     ]);
-  };
+  }, [executeDelete]);
+
+  const keyExtractor = useCallback((item: TodoItem) => String(item.id), []);
+
+  const renderTodoItem = useCallback(
+    ({ item }: { item: TodoItem }) => (
+      <TodoRowCard
+        item={item}
+        isUpdating={updatingId === item.id}
+        onToggle={handleToggleTodo}
+        onDelete={handleDeleteTodo}
+      />
+    ),
+    [updatingId, handleToggleTodo, handleDeleteTodo]
+  );
 
   const filteredTodos = useMemo(() => {
     let list = todos;
@@ -327,13 +401,18 @@ export default function TodoAsyncScreen() {
       ) : (
         <FlatList
           data={filteredTodos}
-          keyExtractor={item => String(item.id)}
+          keyExtractor={keyExtractor}
+          renderItem={renderTodoItem}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
           contentContainerStyle={[s.listContainer, { paddingBottom: BottomTabInset + 40 }]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => refetch()}
+              onRefresh={refetch}
               colors={['#064e3b']}
               tintColor="#064e3b"
             />
@@ -349,57 +428,6 @@ export default function TodoAsyncScreen() {
               </Text>
             </View>
           }
-          renderItem={({ item }) => {
-            const isUpdating = updatingId === item.id;
-
-            return (
-              <TouchableOpacity
-                style={[s.card, item.completed && s.cardCompleted]}
-                activeOpacity={0.75}
-                onPress={() => handleToggleTodo(item)}
-              >
-                <TouchableOpacity
-                  style={s.checkBtn}
-                  onPress={() => handleToggleTodo(item)}
-                  disabled={isUpdating}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityLabel={item.completed ? 'Tandai belum selesai' : 'Tandai selesai'}
-                >
-                  {isUpdating ? (
-                    <ActivityIndicator size="small" color="#064e3b" />
-                  ) : (
-                    <MaterialCommunityIcons
-                      name={
-                        item.completed
-                          ? 'checkbox-marked-circle'
-                          : 'checkbox-blank-circle-outline'
-                      }
-                      size={25}
-                      color={item.completed ? '#16a34a' : '#cbd5e1'}
-                    />
-                  )}
-                </TouchableOpacity>
-
-                <View style={s.cardMiddle}>
-                  <Text
-                    style={[s.cardTitle, item.completed && s.cardTitleCompleted]}
-                    numberOfLines={2}
-                  >
-                    {item.title}
-                  </Text>
-                </View>
-
-                <TouchableOpacity
-                  style={s.trashBtn}
-                  onPress={() => handleDeleteTodo(item)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityLabel="Hapus item"
-                >
-                  <MaterialIcons name="delete-outline" size={22} color="#ef4444" />
-                </TouchableOpacity>
-              </TouchableOpacity>
-            );
-          }}
         />
       )}
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Keyboard, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -65,7 +65,45 @@ const RIGHT_TABS: TabDef[] = [
 
 type TabBarProps = { state: any; navigation: any };
 
-export default function BottomTabBar({ state, navigation }: TabBarProps) {
+const TabBarButton = React.memo(function TabBarButton({
+  tabDef,
+  focused,
+  navigation,
+}: {
+  tabDef: TabDef;
+  focused: boolean;
+  navigation: any;
+}) {
+  const color = focused ? C.onSurfaceActive : C.onSurfaceVariant;
+
+  const onPress = useCallback(() => {
+    const event = navigation.emit({
+      type: 'tabPress',
+      target: tabDef.name,
+      canPreventDefault: true,
+    });
+    if (!focused && !event.defaultPrevented) {
+      navigation.navigate(tabDef.name);
+    }
+  }, [focused, navigation, tabDef.name]);
+
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.7}
+      style={s.tab}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: focused }}
+    >
+      {tabDef.renderIcon(focused, color)}
+      <Text style={[s.label, { color, fontWeight: focused ? '700' : '500' }]}>
+        {tabDef.label}
+      </Text>
+    </TouchableOpacity>
+  );
+});
+
+const BottomTabBar = React.memo(function BottomTabBar({ state, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
   const [isKeyboardVisible, setKeyboardVisible] = useState(false);
   const [anim] = useState(() => new Animated.Value(1));
@@ -98,6 +136,10 @@ export default function BottomTabBar({ state, navigation }: TabBarProps) {
     };
   }, [anim]);
 
+  const handleOpenScan = useCallback(() => {
+    navigation.navigate('scan');
+  }, [navigation]);
+
   const currentRouteName = state.routes[state.index]?.name;
   if (
     currentRouteName === 'login' ||
@@ -107,38 +149,6 @@ export default function BottomTabBar({ state, navigation }: TabBarProps) {
   ) {
     return null;
   }
-
-  const renderTabButton = (tabDef: TabDef) => {
-    const focused = currentRouteName === tabDef.name;
-    const color = focused ? C.onSurfaceActive : C.onSurfaceVariant;
-
-    const onPress = () => {
-      const event = navigation.emit({
-        type: 'tabPress',
-        target: tabDef.name,
-        canPreventDefault: true,
-      });
-      if (!focused && !event.defaultPrevented) {
-        navigation.navigate(tabDef.name);
-      }
-    };
-
-    return (
-      <TouchableOpacity
-        key={tabDef.name}
-        onPress={onPress}
-        activeOpacity={0.7}
-        style={s.tab}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: focused }}
-      >
-        {tabDef.renderIcon(focused, color)}
-        <Text style={[s.label, { color, fontWeight: focused ? '700' : '500' }]}>
-          {tabDef.label}
-        </Text>
-      </TouchableOpacity>
-    );
-  };
 
   const bottomInset = Math.max(insets.bottom, Platform.OS === 'android' ? 12 : 14);
 
@@ -163,14 +173,21 @@ export default function BottomTabBar({ state, navigation }: TabBarProps) {
     >
       <View style={s.container}>
         <View style={s.tabGroup}>
-          {LEFT_TABS.map(renderTabButton)}
+          {LEFT_TABS.map(tabDef => (
+            <TabBarButton
+              key={tabDef.name}
+              tabDef={tabDef}
+              focused={currentRouteName === tabDef.name}
+              navigation={navigation}
+            />
+          ))}
         </View>
 
         <View style={s.fabWrapper}>
           <TouchableOpacity
             style={s.fabOuter}
             activeOpacity={0.85}
-            onPress={() => navigation.navigate('scan')}
+            onPress={handleOpenScan}
             accessibilityRole="button"
             accessibilityLabel="Scan Kamera"
           >
@@ -181,12 +198,21 @@ export default function BottomTabBar({ state, navigation }: TabBarProps) {
         </View>
 
         <View style={s.tabGroup}>
-          {RIGHT_TABS.map(renderTabButton)}
+          {RIGHT_TABS.map(tabDef => (
+            <TabBarButton
+              key={tabDef.name}
+              tabDef={tabDef}
+              focused={currentRouteName === tabDef.name}
+              navigation={navigation}
+            />
+          ))}
         </View>
       </View>
     </Animated.View>
   );
-}
+});
+
+export default BottomTabBar;
 
 const s = StyleSheet.create({
   wrapper: {
