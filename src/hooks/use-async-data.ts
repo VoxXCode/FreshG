@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import type { ApiError } from '@/types/api-error';
 
 export interface AsyncState<T> {
@@ -14,25 +14,41 @@ export function useAsyncData<T>(fetcher: () => Promise<T>): AsyncState<T> {
   const [loading, setLoading] = useState<boolean>(true);
   const [isRetrying, setIsRetrying] = useState<boolean>(false);
   const [error, setError] = useState<ApiError | Error | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const execute = useCallback(async (isRetry = false) => {
-    if (isRetry) {
+    if (isRetry && isMountedRef.current) {
       setIsRetrying(true);
     }
-    setLoading(true);
-    setError(null);
+    if (isMountedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
 
     try {
       const result = await fetcher();
-      setData(result);
-      setError(null);
+      if (isMountedRef.current) {
+        setData(result);
+        setError(null);
+      }
     } catch (e: unknown) {
-      const errObj = e instanceof Error ? e : new Error(String(e));
-      setError(errObj);
-      setData(null);
+      if (isMountedRef.current) {
+        const errObj = e instanceof Error ? e : new Error(String(e));
+        setError(errObj);
+        setData(null);
+      }
     } finally {
-      setLoading(false);
-      setIsRetrying(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+        setIsRetrying(false);
+      }
     }
   }, [fetcher]);
 

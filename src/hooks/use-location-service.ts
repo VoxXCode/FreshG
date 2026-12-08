@@ -63,6 +63,7 @@ export function useLocationService(targetGeofence: GeofenceArea = DEFAULT_CAMPUS
   const [isSimulated, setIsSimulated] = useState<boolean>(false);
 
   const watcherSubscriptionRef = useRef<Location.LocationSubscription | null>(null);
+  const isMountedRef = useRef<boolean>(true);
 
   const distanceToCenter = useMemo(() => {
     if (!location) return null;
@@ -256,6 +257,7 @@ export function useLocationService(targetGeofence: GeofenceArea = DEFAULT_CAMPUS
           distanceInterval: distanceInterval,
         },
         (loc) => {
+          if (!isMountedRef.current) return;
           const newCoords: LocationCoordinates = {
             latitude: loc.coords.latitude,
             longitude: loc.coords.longitude,
@@ -267,6 +269,11 @@ export function useLocationService(targetGeofence: GeofenceArea = DEFAULT_CAMPUS
           handleLocationUpdate(newCoords);
         }
       );
+
+      if (!isMountedRef.current) {
+        subscription.remove();
+        return;
+      }
 
       watcherSubscriptionRef.current = subscription;
       setIsContinuousTracking(true);
@@ -363,7 +370,9 @@ export function useLocationService(targetGeofence: GeofenceArea = DEFAULT_CAMPUS
   );
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (watcherSubscriptionRef.current) {
         watcherSubscriptionRef.current.remove();
         watcherSubscriptionRef.current = null;

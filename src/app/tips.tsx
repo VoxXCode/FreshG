@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -56,7 +56,7 @@ const C = {
   background:         '#f8f9ff',
 };
 
-function TopAppBar({ urgentCount = 0 }: { urgentCount?: number }) {
+const TopAppBar = React.memo(function TopAppBar({ urgentCount = 0 }: { urgentCount?: number }) {
   return (
     <SafeAreaView edges={['top']} style={{ backgroundColor: C.surface }}>
       <View style={appBar.header}>
@@ -79,7 +79,7 @@ function TopAppBar({ urgentCount = 0 }: { urgentCount?: number }) {
       </View>
     </SafeAreaView>
   );
-}
+});
 
 const appBar = StyleSheet.create({
   header: {
@@ -127,13 +127,24 @@ const RECIPE_CATEGORIES = [
   { id: 'pasta',   label: '🍝 Pasta & Mie' },
 ];
 
-function RecipeCard({ recipe, onSelect }: { recipe: Recipe; onSelect?: () => void }) {
+const RecipeCard = React.memo(function RecipeCard({
+  recipe,
+  onSelect,
+}: {
+  recipe: Recipe;
+  onSelect?: (recipe: Recipe) => void;
+}) {
   const badge = SOURCE_BADGE[recipe.sourceLocation];
   const allAvailable = recipe.ingredientsAvailable >= recipe.ingredientsTotal;
   return (
     <View style={s.recipeCard}>
       <View style={s.recipeImageWrap}>
-        <Image source={{ uri: recipe.imageUrl }} style={s.recipeImage} contentFit="cover" />
+        <Image
+          source={{ uri: recipe.imageUrl }}
+          style={s.recipeImage}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+        />
         <View style={[s.recipeBadge, { backgroundColor: badge.bg }]}>
           <MaterialIcons name={badge.icon} size={12} color={badge.color} />
           <Text style={[s.recipeBadgeTxt, { color: badge.color }]}>{badge.label}</Text>
@@ -165,15 +176,15 @@ function RecipeCard({ recipe, onSelect }: { recipe: Recipe; onSelect?: () => voi
           </View>
         </View>
       </View>
-      <TouchableOpacity style={s.recipeActionBtn} activeOpacity={0.8} onPress={onSelect}>
+      <TouchableOpacity style={s.recipeActionBtn} activeOpacity={0.8} onPress={() => onSelect?.(recipe)}>
         <Text style={s.recipeActionBtnTxt}>Mulai Memasak</Text>
         <MaterialIcons name="arrow-forward" size={16} color={C.primary} />
       </TouchableOpacity>
     </View>
   );
-}
+});
 
-function GuideCard({ guide }: { guide: Guide }) {
+const GuideCard = React.memo(function GuideCard({ guide }: { guide: Guide }) {
   const theme = GUIDE_THEME[guide.theme];
   return (
     <View style={s.guideCard}>
@@ -209,7 +220,7 @@ function GuideCard({ guide }: { guide: Guide }) {
       </View>
     </View>
   );
-}
+});
 
 export default function TipsScreen() {
   const router = useRouter();
@@ -238,24 +249,29 @@ export default function TipsScreen() {
   } = useRecipeDetail();
   const [modalVisible, setModalVisible] = useState<boolean>(false);
 
-  const handleOpenRecipe = (recipe: Recipe) => {
+  const handleOpenRecipe = useCallback((recipe: Recipe) => {
     loadDetail(recipe.id);
     setModalVisible(true);
-  };
+  }, [loadDetail]);
+
+  const handleRetryAll = useCallback(() => {
+    refetchRecipes();
+    refetchGuides();
+  }, [refetchRecipes, refetchGuides]);
 
   const critical = useMemo(() => (ingredients ?? [])
     .filter((i: Ingredient) => i.status === 'active' && getDaysUntilExpiry(i.expiryDate) <= 2)
     .sort((a: Ingredient, b: Ingredient) => a.expiryDate.getTime() - b.expiryDate.getTime()), [ingredients]);
-  const highlight = critical.slice(0, 2);
+  const highlight = useMemo(() => critical.slice(0, 2), [critical]);
 
-  const featured = recipes?.find((r: Recipe) => r.isFeatured);
-  const others = (recipes ?? []).filter((r: Recipe) => !r.isFeatured);
+  const featured = useMemo(() => recipes?.find((r: Recipe) => r.isFeatured), [recipes]);
+  const others = useMemo(() => (recipes ?? []).filter((r: Recipe) => !r.isFeatured), [recipes]);
 
   return (
     <View style={s.root}>
       <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
       <TopAppBar urgentCount={critical.length} />
-      <OfflineBanner onRetryAll={() => { refetchRecipes(); refetchGuides(); }} />
+      <OfflineBanner onRetryAll={handleRetryAll} />
 
       <ScrollView
         contentContainerStyle={[s.scrollContent, { paddingBottom: BottomTabInset + 40 }]}
@@ -427,7 +443,7 @@ export default function TipsScreen() {
               <RecipeCard
                 key={recipe.id}
                 recipe={recipe}
-                onSelect={() => handleOpenRecipe(recipe)}
+                onSelect={handleOpenRecipe}
               />
             ))}
           </ScrollView>
