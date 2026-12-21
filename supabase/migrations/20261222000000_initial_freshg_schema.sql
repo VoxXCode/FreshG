@@ -1,0 +1,329 @@
+-- FreshG initial database schema for Supabase (Postgres 15+)
+-- Covers: profiles, ingredients, todos, user_preferences, notifications
+
+create extension if not exists pgcrypto;
+create schema if not exists private;
+
+-- Helper: auto-update updated_at column (invoker rights)
+create or replace function private.handle_updated_at()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 1. public.profiles
+-- ---------------------------------------------------------------------------
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  email text,
+  full_name text not null default '',
+  avatar_url text,
+  member_code text unique,
+  membership_tier text not null default 'Member FreshG',
+  saved_amount_idr numeric not null default 0 check (saved_amount_idr >= 0),
+  rescued_items integer not null default 0 check (rescued_items >= 0),
+  success_rate numeric not null default 0 check (success_rate >= 0 and success_rate <= 100),
+  co2_prevented_kg numeric not null default 0 check (co2_prevented_kg >= 0),
+  percentile_rank integer not null default 50 check (percentile_rank >= 1 and percentile_rank <= 100),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists set_profiles_updated_at on public.profiles;
+create trigger set_profiles_updated_at
+  before update on public.profiles
+  for each row execute function private.handle_updated_at();
+
+revoke all on table public.profiles from anon;
+grant select, insert, update, delete on table public.profiles to authenticated;
+
+alter table public.profiles enable row level security;
+
+create policy "profiles_select_own"
+  on public.profiles for select
+  to authenticated
+  using ((select auth.uid()) = id);
+
+create policy "profiles_insert_own"
+  on public.profiles for insert
+  to authenticated
+  with check ((select auth.uid()) = id);
+
+create policy "profiles_update_own"
+  on public.profiles for update
+  to authenticated
+  using ((select auth.uid()) = id)
+  with check ((select auth.uid()) = id);
+
+create policy "profiles_delete_own"
+  on public.profiles for delete
+  to authenticated
+  using ((select auth.uid()) = id);
+
+-- ---------------------------------------------------------------------------
+-- 2. public.ingredients (Stok Bahan)
+-- ---------------------------------------------------------------------------
+create table if not exists public.ingredients (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  name text not null check (char_length(trim(name)) > 0),
+  category text not null check (
+    category in (
+      'Sayuran',
+      'Buah-buahan',
+      'Bumbu Dapur',
+      'Daging & Olahan',
+      'Susu & Telur',
+      'Herbal',
+      'Kering'
+    )
+  ),
+  storage_location text not null default 'Kulkas' check (
+    storage_location in ('Kulkas', 'Freezer', 'Suhu Ruang', 'Lemari')
+  ),
+  added_date timestamptz not null default now(),
+  expiry_date timestamptz not null,
+  total_days integer not null default 7 check (total_days > 0),
+  status text not null default 'active' check (status in ('active', 'used', 'discarded')),
+  quantity text,
+  note text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_ingredients_user_created
+  on public.ingredients (user_id, created_at desc);
+
+create index if not exists idx_ingredients_user_status_expiry
+  on public.ingredients (user_id, status, expiry_date);
+
+drop trigger if exists set_ingredients_updated_at on public.ingredients;
+create trigger set_ingredients_updated_at
+  before update on public.ingredients
+  for each row execute function private.handle_updated_at();
+
+revoke all on table public.ingredients from anon;
+grant select, insert, update, delete on table public.ingredients to authenticated;
+
+alter table public.ingredients enable row level security;
+
+create policy "ingredients_select_own"
+  on public.ingredients for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy "ingredients_insert_own"
+  on public.ingredients for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+create policy "ingredients_update_own"
+  on public.ingredients for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+create policy "ingredients_delete_own"
+  on public.ingredients for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- ---------------------------------------------------------------------------
+-- 3. public.todos (Daftar Belanja)
+-- ---------------------------------------------------------------------------
+create table if not exists public.todos (
+  id bigint generated by default as identity primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  title text not null check (char_length(trim(title)) > 0),
+  completed boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_todos_user_created
+  on public.todos (user_id, created_at desc);
+
+drop trigger if exists set_todos_updated_at on public.todos;
+create trigger set_todos_updated_at
+  before update on public.todos
+  for each row execute function private.handle_updated_at();
+
+revoke all on table public.todos from anon;
+grant select, insert, update, delete on table public.todos to authenticated;
+grant usage, select on sequence public.todos_id_seq to authenticated;
+
+alter table public.todos enable row level security;
+
+create policy "todos_select_own"
+  on public.todos for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy "todos_insert_own"
+  on public.todos for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+create policy "todos_update_own"
+  on public.todos for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+create policy "todos_delete_own"
+  on public.todos for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- ---------------------------------------------------------------------------
+-- 4. public.user_preferences (Preferensi & Pengaturan Notifikasi)
+-- ---------------------------------------------------------------------------
+create table if not exists public.user_preferences (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  is_dark boolean not null default false,
+  language text not null default 'English' check (language in ('Indonesia', 'English')),
+  notifications jsonb not null default '{
+    "generalNotif": true,
+    "sound": true,
+    "vibrate": false,
+    "stockAlerts": true,
+    "recipeTips": true,
+    "shoppingReminder": false
+  }'::jsonb,
+  favorite_tip_ids jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists set_user_preferences_updated_at on public.user_preferences;
+create trigger set_user_preferences_updated_at
+  before update on public.user_preferences
+  for each row execute function private.handle_updated_at();
+
+revoke all on table public.user_preferences from anon;
+grant select, insert, update, delete on table public.user_preferences to authenticated;
+
+alter table public.user_preferences enable row level security;
+
+create policy "user_preferences_select_own"
+  on public.user_preferences for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy "user_preferences_insert_own"
+  on public.user_preferences for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+create policy "user_preferences_update_own"
+  on public.user_preferences for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+create policy "user_preferences_delete_own"
+  on public.user_preferences for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- ---------------------------------------------------------------------------
+-- 5. public.notifications (Pusat Aktivitas & Riwayat Notifikasi)
+-- ---------------------------------------------------------------------------
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  dedupe_key text,
+  title text not null,
+  subtitle text not null,
+  icon_name text not null default 'bell-ring-outline',
+  icon_color text not null default '#064e3b',
+  icon_bg text not null default '#dcfce7',
+  unread boolean not null default true,
+  target_screen text,
+  has_actions boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_notifications_user_created
+  on public.notifications (user_id, created_at desc);
+
+create unique index if not exists idx_notifications_user_dedupe
+  on public.notifications (user_id, dedupe_key)
+  where dedupe_key is not null;
+
+revoke all on table public.notifications from anon;
+grant select, insert, update, delete on table public.notifications to authenticated;
+
+alter table public.notifications enable row level security;
+
+create policy "notifications_select_own"
+  on public.notifications for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy "notifications_insert_own"
+  on public.notifications for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+create policy "notifications_update_own"
+  on public.notifications for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+create policy "notifications_delete_own"
+  on public.notifications for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- ---------------------------------------------------------------------------
+-- 6. Auto-provision profile + default preferences on auth.users signup
+--    Placed in private schema (not exposed via Data API).
+-- ---------------------------------------------------------------------------
+create or replace function private.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  default_name text;
+  generated_code text;
+begin
+  default_name := coalesce(
+    nullif(trim(new.raw_user_meta_data ->> 'full_name'), ''),
+    split_part(coalesce(new.email, 'user'), '@', 1)
+  );
+  generated_code := 'FG-' || upper(substr(replace(new.id::text, '-', ''), 1, 6));
+
+  insert into public.profiles (id, email, full_name, avatar_url, member_code)
+  values (
+    new.id,
+    new.email,
+    default_name,
+    nullif(trim(new.raw_user_meta_data ->> 'avatar_url'), ''),
+    generated_code
+  )
+  on conflict (id) do nothing;
+
+  insert into public.user_preferences (user_id)
+  values (new.id)
+  on conflict (user_id) do nothing;
+
+  return new;
+end;
+$$;
+
+revoke execute on function private.handle_new_user() from public, anon, authenticated;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function private.handle_new_user();

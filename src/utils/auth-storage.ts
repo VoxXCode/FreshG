@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 
 const TOKEN_KEY = 'freshg_access_token';
 const USER_KEY = 'freshg_user_data';
+const BIOMETRIC_REFRESH_KEY = 'freshg_biometric_refresh_token';
+const BIOMETRIC_LOCKED_KEY = 'freshg_biometric_locked';
 
 export const authStorage = {
   async getAccessToken(): Promise<string | null> {
@@ -76,6 +78,56 @@ export const authStorage = {
       await SecureStore.setItemAsync(USER_KEY, raw);
     } catch (e) {
       console.warn('[SecureStore] Gagal menyimpan profil user:', e);
+    }
+  },
+
+  async getBiometricRefreshToken(): Promise<string | null> {
+    if (Platform.OS === 'web') return null;
+    try {
+      return await SecureStore.getItemAsync(BIOMETRIC_REFRESH_KEY);
+    } catch {
+      return null;
+    }
+  },
+
+  async setBiometricRefreshToken(refreshToken: string): Promise<void> {
+    if (Platform.OS === 'web' || !refreshToken) return;
+    try {
+      await SecureStore.setItemAsync(BIOMETRIC_REFRESH_KEY, refreshToken);
+    } catch (e) {
+      console.warn('[SecureStore] Gagal menyimpan biometric refresh token:', e);
+    }
+  },
+
+  async clearBiometricRefreshToken(): Promise<void> {
+    if (Platform.OS === 'web') return;
+    try {
+      await SecureStore.deleteItemAsync(BIOMETRIC_REFRESH_KEY);
+      await SecureStore.deleteItemAsync(BIOMETRIC_LOCKED_KEY);
+    } catch {
+      // Ignore deletion errors
+    }
+  },
+
+  async isBiometricLocked(): Promise<boolean> {
+    if (Platform.OS === 'web') return false;
+    try {
+      return (await SecureStore.getItemAsync(BIOMETRIC_LOCKED_KEY)) === 'true';
+    } catch {
+      return false;
+    }
+  },
+
+  async setBiometricLocked(locked: boolean): Promise<void> {
+    if (Platform.OS === 'web') return;
+    try {
+      if (locked) {
+        await SecureStore.setItemAsync(BIOMETRIC_LOCKED_KEY, 'true');
+      } else {
+        await SecureStore.deleteItemAsync(BIOMETRIC_LOCKED_KEY);
+      }
+    } catch {
+      // Ignore storage errors
     }
   },
 

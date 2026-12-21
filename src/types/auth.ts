@@ -13,9 +13,18 @@ export interface LoginResponseDTO {
   user: UserProfileDTO;
 }
 
+export interface SignUpCredentials {
+  name?: string;
+  email: string;
+  password: string;
+}
+
 export interface LoginResult {
   success: boolean;
   error?: string;
+  cancelled?: boolean;
+  needsEmailConfirmation?: boolean;
+  message?: string;
 }
 
 export interface AuthContextValue {
@@ -24,7 +33,10 @@ export interface AuthContextValue {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isSupabaseEnabled: boolean;
   login: (credentials: LoginCredentials) => Promise<LoginResult>;
+  register: (credentials: SignUpCredentials) => Promise<LoginResult>;
+  loginWithGoogle: () => Promise<LoginResult>;
   loginWithQuickAccess: () => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   updateProfile: (updates: UpdateUserProfileInput) => Promise<void>;

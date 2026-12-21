@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,7 @@ import { useRouter } from 'expo-router';
 import { BottomTabInset } from '@/constants/theme';
 import { useAuth } from '@/hooks/use-auth';
 import { usePreferences } from '@/context/preferences-context';
+import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
 import { useAppTranslation } from '@/constants/translations';
 import { DEFAULT_AVATAR_URL } from '@/types/user';
@@ -25,6 +26,8 @@ import { DEFAULT_AVATAR_URL } from '@/types/user';
 export default function SettingNotifikasiScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { colors, isDark } = useAppTheme();
+  const s = useMemo(() => createStyles(colors), [colors]);
   const { expoPushToken, sendTestNotification } = usePushNotifications();
   const { t } = useAppTranslation();
   const {
@@ -43,6 +46,14 @@ export default function SettingNotifikasiScreen() {
       }
     };
   }, []);
+
+  const handleBack = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/profile');
+    }
+  }, [router]);
 
   const handleCopyToken = () => {
     if (expoPushToken) {
@@ -133,19 +144,21 @@ export default function SettingNotifikasiScreen() {
     },
   ];
 
+  const switchTrackOff = isDark ? colors.surfaceAlt : colors.border;
+
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle={colors.statusBarStyle} />
       <SafeAreaView edges={['top']} style={s.topSafeArea} />
 
       <View style={s.headerContainer}>
         <TouchableOpacity
           style={s.backBtn}
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityLabel={t.settings.backA11y}
         >
-          <Feather name="arrow-left" size={22} color="#064e3b" />
+          <Feather name="arrow-left" size={22} color={colors.textBrand} />
         </TouchableOpacity>
 
         <Text style={s.headerTitle}>{t.settings.title}</Text>
@@ -190,7 +203,7 @@ export default function SettingNotifikasiScreen() {
                   <MaterialCommunityIcons
                     name={item.icon as any}
                     size={20}
-                    color={item.value ? '#064e3b' : '#94a3b8'}
+                    color={item.value ? colors.textBrand : colors.textMuted}
                   />
                 </View>
                 <View style={s.textCol}>
@@ -202,9 +215,9 @@ export default function SettingNotifikasiScreen() {
               <Switch
                 value={item.value}
                 onValueChange={item.setter}
-                trackColor={{ false: '#e2e8f0', true: '#16a34a' }}
+                trackColor={{ false: switchTrackOff, true: colors.primary }}
                 thumbColor="#ffffff"
-                ios_backgroundColor="#e2e8f0"
+                ios_backgroundColor={switchTrackOff}
               />
             </View>
           ))}
@@ -223,7 +236,7 @@ export default function SettingNotifikasiScreen() {
                 <Feather
                   name={copiedToken ? 'check' : 'copy'}
                   size={18}
-                  color="#16a34a"
+                  color={colors.primary}
                 />
               </View>
               <View style={s.textCol}>
@@ -235,7 +248,7 @@ export default function SettingNotifikasiScreen() {
                 </Text>
               </View>
             </View>
-            <Feather name="chevron-right" size={18} color="#cbd5e1" />
+            <Feather name="chevron-right" size={18} color={colors.textMuted} />
           </TouchableOpacity>
         </View>
 
@@ -270,7 +283,7 @@ export default function SettingNotifikasiScreen() {
         </View>
 
         <View style={s.infoBox}>
-          <Feather name="info" size={16} color="#064e3b" />
+          <Feather name="info" size={16} color={colors.textBrand} />
           <Text style={s.infoText}>
             {t.settings.infoText}
           </Text>
@@ -280,202 +293,189 @@ export default function SettingNotifikasiScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#f8fafc',
-  },
-  topSafeArea: {
-    backgroundColor: '#f8fafc',
-  },
-  headerContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'web' ? 24 : Platform.OS === 'android' ? 14 : 10,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-    backgroundColor: '#f8fafc',
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#064e3b',
-    letterSpacing: -0.3,
-  },
-  headerRightPlaceholder: {
-    width: 40,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    gap: 12,
-  },
-  accountBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    padding: 12,
-    gap: 12,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-  },
-  accountAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#e2e8f0',
-  },
-  accountInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  accountName: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  accountEmail: {
-    fontSize: 12,
-    color: '#64748b',
-  },
-  accountLinkBtn: {
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  accountLinkText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#064e3b',
-  },
-  sectionHeader: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#94a3b8',
-    letterSpacing: 0.5,
-    paddingLeft: 4,
-  },
-  groupCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1.5,
-  },
-  settingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-    gap: 12,
-  },
-  divider: {
-    borderTopWidth: 1,
-    borderTopColor: '#f8fafc',
-  },
-  itemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  iconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: '#f0fdf4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  textCol: {
-    flex: 1,
-    gap: 2,
-  },
-  settingTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#1e293b',
-    letterSpacing: -0.2,
-  },
-  settingSubtitle: {
-    fontSize: 11,
-    color: '#64748b',
-    lineHeight: 16,
-  },
-  infoBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 16,
-    padding: 14,
-    marginTop: 6,
-  },
-  infoText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#064e3b',
-    lineHeight: 18,
-    fontWeight: '500',
-  },
-  testCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1.5,
-  },
-  testBtnGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  testChip: {
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  testChipTxt: {
-    fontSize: 12,
-    color: '#064e3b',
-    fontWeight: '600',
-  },
-});
+function createStyles(colors: AppThemeColors) {
+  return StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    topSafeArea: {
+      backgroundColor: colors.background,
+    },
+    headerContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingTop: Platform.OS === 'web' ? 24 : Platform.OS === 'android' ? 14 : 10,
+      paddingBottom: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderLight,
+      backgroundColor: colors.background,
+    },
+    backBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    headerTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: colors.textBrand,
+      letterSpacing: -0.3,
+    },
+    headerRightPlaceholder: {
+      width: 40,
+    },
+    scrollContent: {
+      paddingHorizontal: 16,
+      paddingTop: 16,
+      gap: 12,
+    },
+    accountBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 12,
+      gap: 12,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    accountAvatar: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: colors.surfaceAlt,
+    },
+    accountInfo: {
+      flex: 1,
+      gap: 2,
+    },
+    accountName: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    accountEmail: {
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    accountLinkBtn: {
+      backgroundColor: colors.primarySoftBg,
+      borderWidth: 1,
+      borderColor: colors.primarySoftBorder,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    accountLinkText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textBrand,
+    },
+    sectionHeader: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textMuted,
+      letterSpacing: 0.5,
+      paddingLeft: 4,
+    },
+    groupCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 22,
+      paddingHorizontal: 16,
+      paddingVertical: 4,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    settingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 14,
+      gap: 12,
+    },
+    divider: {
+      borderTopWidth: 1,
+      borderTopColor: colors.borderLight,
+    },
+    itemLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      flex: 1,
+    },
+    iconWrap: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: colors.primarySoftBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    textCol: {
+      flex: 1,
+      gap: 2,
+    },
+    settingTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textHeading,
+      letterSpacing: -0.2,
+    },
+    settingSubtitle: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      lineHeight: 16,
+    },
+    infoBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: colors.primarySoftBg,
+      borderWidth: 1,
+      borderColor: colors.primarySoftBorder,
+      borderRadius: 16,
+      padding: 14,
+      marginTop: 6,
+    },
+    infoText: {
+      flex: 1,
+      fontSize: 12,
+      color: colors.textBrand,
+      lineHeight: 18,
+      fontWeight: '500',
+    },
+    testCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 22,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    testBtnGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    testChip: {
+      backgroundColor: colors.primarySoftBg,
+      borderWidth: 1,
+      borderColor: colors.primarySoftBorder,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+    },
+    testChipTxt: {
+      fontSize: 12,
+      color: colors.textBrand,
+      fontWeight: '600',
+    },
+  });
+}

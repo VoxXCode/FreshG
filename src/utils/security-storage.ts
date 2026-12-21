@@ -23,6 +23,7 @@ export interface PersistedSecurityState {
   devices: ActiveDeviceSession[];
   mockPassword: string;
   securityPin: string;
+  rememberEmail: boolean;
   quickLoginEmail: string;
 }
 
@@ -33,31 +34,17 @@ function getCurrentDeviceName(): string {
   return Device.modelName || Device.deviceName || `${Platform.OS.toUpperCase()} Device`;
 }
 
+const LEGACY_MOCK_DEVICE_IDS = new Set(['device-mobile-2', 'device-tablet-3']);
+
 export function createDefaultDevices(): ActiveDeviceSession[] {
   return [
     {
       id: 'device-current',
       deviceName: getCurrentDeviceName(),
-      location: 'Malang, Indonesia',
+      location: 'Perangkat saat ini',
       lastActive: 'Aktif sekarang',
       isCurrent: true,
       deviceType: Platform.OS === 'web' ? 'desktop' : 'phone',
-    },
-    {
-      id: 'device-mobile-2',
-      deviceName: 'Samsung Galaxy S23',
-      location: 'Surabaya, Indonesia',
-      lastActive: '2 jam yang lalu',
-      isCurrent: false,
-      deviceType: 'phone',
-    },
-    {
-      id: 'device-tablet-3',
-      deviceName: 'iPad Air (5th Gen)',
-      location: 'Malang, Indonesia',
-      lastActive: 'Kemarin, 20:15',
-      isCurrent: false,
-      deviceType: 'tablet',
     },
   ];
 }
@@ -73,7 +60,8 @@ export function createDefaultSecurityState(): PersistedSecurityState {
     devices: createDefaultDevices(),
     mockPassword: 'password123',
     securityPin: '123456',
-    quickLoginEmail: 'sari.rahmawati@email.com',
+    rememberEmail: false,
+    quickLoginEmail: '',
   };
 }
 
@@ -82,6 +70,19 @@ function mergeSecurityState(raw: Partial<PersistedSecurityState> | null | undefi
   if (!raw || typeof raw !== 'object') {
     return defaults;
   }
+
+  const cleanedDevices = Array.isArray(raw.devices)
+    ? raw.devices.filter((d) => d && !LEGACY_MOCK_DEVICE_IDS.has(d.id))
+    : defaults.devices;
+
+  const rememberEmail =
+    typeof raw.rememberEmail === 'boolean' ? raw.rememberEmail : false;
+  const rawEmail =
+    typeof raw.quickLoginEmail === 'string' ? raw.quickLoginEmail.trim() : '';
+  const cleanedEmail =
+    rememberEmail && rawEmail.includes('@') && rawEmail.toLowerCase() !== 'sari.rahmawati@email.com'
+      ? rawEmail
+      : '';
 
   return {
     settings: {
@@ -94,7 +95,7 @@ function mergeSecurityState(raw: Partial<PersistedSecurityState> | null | undefi
           ? raw.settings.newDeviceLoginAlert
           : defaults.settings.newDeviceLoginAlert,
     },
-    devices: Array.isArray(raw.devices) ? raw.devices : defaults.devices,
+    devices: cleanedDevices.length > 0 ? cleanedDevices : defaults.devices,
     mockPassword:
       typeof raw.mockPassword === 'string' && raw.mockPassword.length > 0
         ? raw.mockPassword
@@ -103,10 +104,8 @@ function mergeSecurityState(raw: Partial<PersistedSecurityState> | null | undefi
       typeof raw.securityPin === 'string' && raw.securityPin.length === 6
         ? raw.securityPin
         : defaults.securityPin,
-    quickLoginEmail:
-      typeof raw.quickLoginEmail === 'string' && raw.quickLoginEmail.includes('@')
-        ? raw.quickLoginEmail
-        : defaults.quickLoginEmail,
+    rememberEmail,
+    quickLoginEmail: cleanedEmail,
   };
 }
 

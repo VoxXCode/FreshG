@@ -408,7 +408,13 @@ export default function CameraScanScreen() {
 
           <TouchableOpacity
             style={s.permissionBackBtn}
-            onPress={() => router.back()}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/');
+              }
+            }}
             activeOpacity={0.7}
           >
             <Text style={s.permissionBackTxt}>Kembali ke Halaman Sebelumnya</Text>
@@ -438,7 +444,13 @@ export default function CameraScanScreen() {
         <View style={s.topBar}>
           <TouchableOpacity
             style={s.iconCircleBtn}
-            onPress={() => router.back()}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/');
+              }
+            }}
             activeOpacity={0.8}
           >
             <MaterialIcons name="close" size={24} color="#ffffff" />

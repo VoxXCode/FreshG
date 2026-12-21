@@ -1,4 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/hooks/use-auth';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { supabaseService } from '@/data/services/supabase-service';
 import {
   preferencesStorage,
   type AppLanguage,
@@ -19,10 +22,18 @@ interface PreferencesContextValue {
 const PreferencesContext = createContext<PreferencesContextValue | null>(null);
 
 export function PreferencesProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+
   const initialPreferences = preferencesStorage.loadInitialSync();
   const [preferences, setPreferences] = useState<AppPreferences>(initialPreferences);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const preferencesRef = useRef<AppPreferences>(initialPreferences);
+  const userIdRef = useRef<string | null>(userId);
+
+  useEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -32,8 +43,26 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       if (!isMounted) return;
       preferencesRef.current = stored;
       setPreferences(stored);
-      setIsHydrated(true);
-      console.log('[Preferences] Rehydration selesai dari AsyncStorage.');
+
+      if (isSupabaseConfigured && userId) {
+        try {
+          const remote = await supabaseService.getPreferences(userId);
+          if (!isMounted) return;
+          if (remote) {
+            preferencesRef.current = remote;
+            setPreferences(remote);
+            await preferencesStorage.save(remote);
+          } else {
+            await supabaseService.upsertPreferences(userId, stored);
+          }
+        } catch (err) {
+          console.warn('[Preferences] Gagal sinkronisasi preferensi Supabase:', err);
+        }
+      }
+
+      if (isMounted) {
+        setIsHydrated(true);
+      }
     };
 
     void hydratePreferences();
@@ -41,13 +70,20 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [userId]);
 
   const updateAndPersist = useCallback((computeNext: (prev: AppPreferences) => AppPreferences) => {
     const next = computeNext(preferencesRef.current);
     preferencesRef.current = next;
     setPreferences(next);
     void preferencesStorage.save(next);
+
+    const currentUserId = userIdRef.current;
+    if (isSupabaseConfigured && currentUserId) {
+      void supabaseService.upsertPreferences(currentUserId, next).catch((err) => {
+        console.warn('[Preferences] Gagal menyimpan ke Supabase:', err);
+      });
+    }
   }, []);
 
   const setIsDark = useCallback(
@@ -97,7 +133,16 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   );
 
   const flushPreferences = useCallback(async () => {
-    await preferencesStorage.save(preferencesRef.current);
+    const current = preferencesRef.current;
+    await preferencesStorage.save(current);
+    const currentUserId = userIdRef.current;
+    if (isSupabaseConfigured && currentUserId) {
+      try {
+        await supabaseService.upsertPreferences(currentUserId, current);
+      } catch (err) {
+        console.warn('[Preferences] Gagal flush ke Supabase:', err);
+      }
+    }
   }, []);
 
   const value: PreferencesContextValue = {

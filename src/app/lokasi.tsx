@@ -15,7 +15,6 @@ import {
   Platform,
   ActivityIndicator,
   AppState,
-  type ScrollViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -221,7 +220,7 @@ export default function LokasiScreen() {
   const { colors, isDark } = useAppTheme();
   const s = useMemo(() => createStyles(colors), [colors]);
 
-  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollRef = useRef<ScrollView>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
 
@@ -410,10 +409,18 @@ export default function LokasiScreen() {
     }
   }, [applyLocationResult]);
 
+  const handleBack = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  }, [router]);
+
   const handleLater = useCallback(async () => {
     await locationPermissionStorage.save('later');
-    router.back();
-  }, [router]);
+    handleBack();
+  }, [handleBack]);
 
   const handleOpenSettings = useCallback(async () => {
     try {
@@ -568,7 +575,7 @@ export default function LokasiScreen() {
       <View style={s.appBar}>
         <TouchableOpacity
           style={s.backBtn}
-          onPress={() => router.back()}
+          onPress={handleBack}
           activeOpacity={0.75}
           accessibilityLabel="Kembali"
         >

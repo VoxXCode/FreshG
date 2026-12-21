@@ -20,6 +20,7 @@ function parseStoredTodos(raw: string | null): TodoItem[] {
         typeof item === 'object' &&
         item !== null &&
         typeof (item as TodoItem).id === 'number' &&
+        (typeof (item as TodoItem).userId === 'number' || typeof (item as TodoItem).userId === 'string') &&
         typeof (item as TodoItem).title === 'string' &&
         typeof (item as TodoItem).completed === 'boolean'
     );

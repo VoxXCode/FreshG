@@ -1,6 +1,6 @@
 export interface TodoItem {
   id: number;
-  userId: number;
+  userId: number | string;
   title: string;
   completed: boolean;
 }
@@ -8,6 +8,6 @@ export interface TodoItem {
 export type NewTodoInput = {
   title: string;
   completed?: boolean;
-  userId?: number;
+  userId?: number | string;
 };
 

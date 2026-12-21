@@ -8,6 +8,7 @@
     "scheme": "freshg",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.freshg.app",
       "icon": "./assets/expo.icon",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "FreshG membutuhkan akses lokasi untuk menampilkan posisi Anda di peta dan mendeteksi area kampus serta rekomendasi terdekat.",
@@ -15,6 +16,7 @@
       }
     },
     "android": {
+      "package": "com.freshg.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -27,7 +29,11 @@
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
         "POST_NOTIFICATIONS",
-        "VIBRATE"
+        "VIBRATE",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
       ]
     },
     "web": {
@@ -63,11 +69,23 @@
         {
           "faceIDPermission": "FreshG membutuhkan izin Face ID untuk login cepat yang aman."
         }
+      ],
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.1099486969948-tuemg18ga4eoul1e7p711v1can8f3ih0"
+        }
       ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "ced61c20-41b8-4900-aedd-c0b091b1e618"
+      }
     }
   }
 }

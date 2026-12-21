@@ -18,6 +18,7 @@ import {
   useNotificationCenter,
   type ActivityNotificationItem,
 } from '@/context/notification-context';
+import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
 import { useIngredients } from '@/hooks/use-ingredients';
 
 interface NotificationGroup {
@@ -53,6 +54,8 @@ function formatTimeHHMM(timestamp: number): string {
 
 export default function NotificationScreen() {
   const router = useRouter();
+  const { colors, isDark } = useAppTheme();
+  const s = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const {
     notifications,
     unreadCount,
@@ -68,6 +71,14 @@ export default function NotificationScreen() {
       syncIngredientAlerts(ingredients);
     }
   }, [ingredients, syncIngredientAlerts]);
+
+  const handleBack = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  }, [router]);
 
   const notificationGroups = useMemo<NotificationGroup[]>(() => {
     const groupsMap = new Map<string, ActivityNotificationItem[]>();
@@ -103,17 +114,17 @@ export default function NotificationScreen() {
 
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle={colors.statusBarStyle} />
       <SafeAreaView edges={['top']} style={s.topSafeArea} />
 
       <View style={s.headerContainer}>
         <TouchableOpacity
           style={s.headerBtn}
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityLabel="Kembali"
         >
-          <Feather name="chevron-left" size={24} color="#064e3b" />
+          <Feather name="chevron-left" size={24} color={colors.textBrand} />
         </TouchableOpacity>
 
         <Text style={s.headerTitle}>Notifikasi</Text>
@@ -124,7 +135,7 @@ export default function NotificationScreen() {
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityLabel="Opsi Notifikasi"
         >
-          <MaterialIcons name="more-vert" size={22} color="#064e3b" />
+          <MaterialIcons name="more-vert" size={22} color={colors.textBrand} />
         </TouchableOpacity>
       </View>
 
@@ -206,11 +217,11 @@ export default function NotificationScreen() {
           <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
             <View style={s.modalHeader}>
               <View style={s.modalHeaderLeft}>
-                <MaterialCommunityIcons name="bell-cog-outline" size={22} color="#064e3b" />
+                <MaterialCommunityIcons name="bell-cog-outline" size={22} color={colors.textBrand} />
                 <Text style={s.modalTitle}>Opsi Notifikasi FreshG</Text>
               </View>
               <TouchableOpacity onPress={() => setShowMenuModal(false)}>
-                <Feather name="x" size={20} color="#64748b" />
+                <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
@@ -222,7 +233,7 @@ export default function NotificationScreen() {
               }}
             >
               <View style={s.menuIconWrap}>
-                <Feather name="check-circle" size={18} color="#16a34a" />
+                <Feather name="check-circle" size={18} color={colors.primary} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.menuRowTitle}>Tandai Semua Sudah Dibaca</Text>
@@ -241,8 +252,8 @@ export default function NotificationScreen() {
                 setShowMenuModal(false);
               }}
             >
-              <View style={[s.menuIconWrap, { backgroundColor: '#fee2e2' }]}>
-                <Feather name="trash-2" size={18} color="#dc2626" />
+              <View style={[s.menuIconWrap, { backgroundColor: colors.errorBg }]}>
+                <Feather name="trash-2" size={18} color={colors.error} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.menuRowTitle}>Bersihkan Riwayat Notifikasi</Text>
@@ -260,13 +271,13 @@ export default function NotificationScreen() {
               }}
             >
               <View style={s.menuIconWrap}>
-                <Feather name="sliders" size={18} color="#064e3b" />
+                <Feather name="sliders" size={18} color={colors.textBrand} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.menuRowTitle}>Pengaturan Notifikasi</Text>
                 <Text style={s.menuRowDesc}>Atur suara, getar, pembaruan stok & rekomendasi tips</Text>
               </View>
-              <Feather name="chevron-right" size={18} color="#cbd5e1" />
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
             </TouchableOpacity>
           </Pressable>
         </Pressable>
@@ -275,214 +286,207 @@ export default function NotificationScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#f8fafc',
-  },
-  topSafeArea: {
-    backgroundColor: '#f8fafc',
-  },
-  headerContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'web' ? 24 : Platform.OS === 'android' ? 14 : 10,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-    backgroundColor: '#f8fafc',
-  },
-  headerBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#064e3b',
-    letterSpacing: -0.3,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 14,
-  },
-  groupContainer: {
-    marginBottom: 18,
-  },
-  groupHeader: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#64748b',
-    marginBottom: 8,
-    paddingLeft: 4,
-    letterSpacing: 0.2,
-  },
-  groupCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 5,
-    elevation: 1.5,
-  },
-  itemCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: 12,
-  },
-  itemDivider: {
-    borderTopWidth: 1,
-    borderTopColor: '#f8fafc',
-  },
-  iconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  itemContent: {
-    flex: 1,
-    gap: 4,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  itemTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#1e293b',
-    flex: 1,
-    marginRight: 8,
-    letterSpacing: -0.2,
-  },
-  timeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  itemTime: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#94a3b8',
-  },
-  unreadDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#16a34a',
-  },
-  itemSubtitle: {
-    fontSize: 12,
-    color: '#64748b',
-    lineHeight: 18,
-  },
-  actionBtnRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 10,
-  },
-  primaryActionBtn: {
-    backgroundColor: '#064e3b',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-  },
-  primaryActionTxt: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  secondaryActionBtn: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-  },
-  secondaryActionTxt: {
-    color: '#064e3b',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    backgroundColor: '#ffffff',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 20,
-    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  modalHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#064e3b',
-  },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    gap: 12,
-  },
-  menuIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: '#f0fdf4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  menuRowTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#1e293b',
-  },
-  menuRowDesc: {
-    fontSize: 11,
-    color: '#64748b',
-    marginTop: 2,
-  },
-  menuDivider: {
-    height: 1,
-    backgroundColor: '#f1f5f9',
-    marginVertical: 4,
-  },
-});
+function createStyles(colors: AppThemeColors, isDark: boolean) {
+  return StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    topSafeArea: {
+      backgroundColor: colors.background,
+    },
+    headerContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingTop: Platform.OS === 'web' ? 24 : Platform.OS === 'android' ? 14 : 10,
+      paddingBottom: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderLight,
+      backgroundColor: colors.background,
+    },
+    headerBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    headerTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: colors.textBrand,
+      letterSpacing: -0.3,
+    },
+    scrollContent: {
+      paddingHorizontal: 16,
+      paddingTop: 14,
+    },
+    groupContainer: {
+      marginBottom: 18,
+    },
+    groupHeader: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginBottom: 8,
+      paddingLeft: 4,
+      letterSpacing: 0.2,
+    },
+    groupCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      paddingHorizontal: 14,
+      paddingVertical: 4,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    itemCard: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      paddingVertical: 12,
+    },
+    itemDivider: {
+      borderTopWidth: 1,
+      borderTopColor: colors.borderLight,
+    },
+    iconBox: {
+      width: 44,
+      height: 44,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginRight: 12,
+    },
+    itemContent: {
+      flex: 1,
+      gap: 4,
+    },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    itemTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textHeading,
+      flex: 1,
+      marginRight: 8,
+      letterSpacing: -0.2,
+    },
+    timeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    itemTime: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    unreadDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: colors.primary,
+    },
+    itemSubtitle: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      lineHeight: 18,
+    },
+    actionBtnRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 10,
+    },
+    primaryActionBtn: {
+      backgroundColor: isDark ? colors.primary : '#064e3b',
+      paddingVertical: 8,
+      paddingHorizontal: 14,
+      borderRadius: 10,
+    },
+    primaryActionTxt: {
+      color: isDark ? '#052e16' : '#ffffff',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    secondaryActionBtn: {
+      backgroundColor: colors.surfaceAlt,
+      borderWidth: 1,
+      borderColor: colors.borderInput,
+      paddingVertical: 8,
+      paddingHorizontal: 14,
+      borderRadius: 10,
+    },
+    secondaryActionTxt: {
+      color: colors.textBrand,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: colors.modalBackdrop,
+      justifyContent: 'flex-end',
+    },
+    modalCard: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      padding: 20,
+      paddingBottom: Platform.OS === 'ios' ? 36 : 24,
+      borderTopWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 16,
+    },
+    modalHeaderLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    modalTitle: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: colors.textBrand,
+    },
+    menuRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      gap: 12,
+    },
+    menuIconWrap: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: colors.primarySoftBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    menuRowTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textHeading,
+    },
+    menuRowDesc: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    menuDivider: {
+      height: 1,
+      backgroundColor: colors.borderLight,
+      marginVertical: 4,
+    },
+  });
+}

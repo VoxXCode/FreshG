@@ -23,6 +23,8 @@ import { useNotificationCenter } from '@/context/notification-context';
 import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
 import { useAppTranslation, type TranslationDictionary } from '@/constants/translations';
 import { todoStorage } from '@/utils/todo-storage';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { supabaseService } from '@/data/services/supabase-service';
 import type { TodoItem } from '@/types/todo';
 
 type TodoStyles = ReturnType<typeof createStyles>;
@@ -125,8 +127,14 @@ export default function TodoAsyncScreen() {
     setError(null);
 
     try {
-      const stored = await todoStorage.load(userId);
-      setTodoState({ ownerId: userId, items: stored });
+      if (isSupabaseConfigured && userId) {
+        const remote = await supabaseService.listTodos(userId);
+        setTodoState({ ownerId: userId, items: remote });
+        await todoStorage.save(userId, remote);
+      } else {
+        const stored = await todoStorage.load(userId);
+        setTodoState({ ownerId: userId, items: stored });
+      }
     } catch {
       setError(t.todo.loadErrorFallback);
     } finally {
@@ -143,6 +151,15 @@ export default function TodoAsyncScreen() {
         if (!isCancelled) {
           setTodoState({ ownerId: userId, items: stored });
           setError(null);
+        }
+
+        if (isSupabaseConfigured && userId) {
+          const remote = await supabaseService.listTodos(userId);
+          if (!isCancelled) {
+            setTodoState({ ownerId: userId, items: remote });
+            await todoStorage.save(userId, remote);
+            setError(null);
+          }
         }
       } catch {
         if (!isCancelled) {
@@ -172,12 +189,15 @@ export default function TodoAsyncScreen() {
     setIsSubmitting(true);
 
     try {
-      const newItem: TodoItem = {
-        id: Date.now(),
-        userId: 1,
-        title: trimmed,
-        completed: false,
-      };
+      const newItem: TodoItem =
+        isSupabaseConfigured && userId
+          ? await supabaseService.createTodo(userId, trimmed)
+          : {
+              id: Date.now(),
+              userId: 1,
+              title: trimmed,
+              completed: false,
+            };
 
       const nextTodos = [newItem, ...todos];
       setTodoState({ ownerId: userId, items: nextTodos });
@@ -208,6 +228,9 @@ export default function TodoAsyncScreen() {
     setUpdatingId(item.id);
 
     try {
+      if (isSupabaseConfigured && userId) {
+        await supabaseService.updateTodoStatus(userId, item.id, newStatus);
+      }
       const nextTodos = todos.map(tItem =>
         tItem.id === item.id ? { ...tItem, completed: newStatus } : tItem
       );
@@ -233,6 +256,9 @@ export default function TodoAsyncScreen() {
 
   const executeDelete = useCallback(async (item: TodoItem) => {
     try {
+      if (isSupabaseConfigured && userId) {
+        await supabaseService.deleteTodo(userId, item.id);
+      }
       const nextTodos = todos.filter(tItem => tItem.id !== item.id);
       setTodoState({ ownerId: userId, items: nextTodos });
       await todoStorage.save(userId, nextTodos);

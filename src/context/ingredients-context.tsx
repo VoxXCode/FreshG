@@ -11,6 +11,8 @@ import { useAuth } from '@/hooks/use-auth';
 import { ApiError } from '@/types/api-error';
 import { getSimulatedOffline } from '@/hooks/use-network-status';
 import { getSimulatedError } from '@/data/services/api';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { supabaseService } from '@/data/services/supabase-service';
 import { ingredientsStorage } from '@/utils/ingredients-storage';
 import type {
   Category,
@@ -74,11 +76,35 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
 
       setLoading(true);
       setError(null);
-      const items = await ingredientsStorage.load(userId);
+
+      const cached = await ingredientsStorage.load(userId);
       if (!isMounted) return;
-      dataRef.current = items;
-      setData(items);
-      setLoading(false);
+      if (cached.length > 0) {
+        dataRef.current = cached;
+        setData(cached);
+      }
+
+      if (isSupabaseConfigured) {
+        try {
+          const remote = await supabaseService.listIngredients(userId);
+          if (!isMounted) return;
+          dataRef.current = remote;
+          setData(remote);
+          await ingredientsStorage.save(userId, remote);
+        } catch (err) {
+          console.warn('[Ingredients] Gagal memuat dari Supabase, menggunakan cache lokal:', err);
+          if (isMounted && cached.length === 0) {
+            setError(err instanceof Error ? err : new Error(String(err)));
+          }
+        }
+      } else {
+        dataRef.current = cached;
+        setData(cached);
+      }
+
+      if (isMounted) {
+        setLoading(false);
+      }
     };
 
     void loadUserIngredients();
@@ -120,9 +146,17 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
         );
       }
 
-      const items = await ingredientsStorage.load(userIdRef.current);
-      dataRef.current = items;
-      setData(items);
+      const currentUserId = userIdRef.current;
+      if (isSupabaseConfigured && currentUserId) {
+        const remote = await supabaseService.listIngredients(currentUserId);
+        dataRef.current = remote;
+        setData(remote);
+        await ingredientsStorage.save(currentUserId, remote);
+      } else {
+        const items = await ingredientsStorage.load(currentUserId);
+        dataRef.current = items;
+        setData(items);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
@@ -135,12 +169,34 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
     const now = new Date();
     const totalDays = Math.max(1, input.shelfLifeDays ?? 7);
     const expiryDate = new Date(now.getTime() + totalDays * 24 * 60 * 60 * 1000);
+    const storageLocation = input.storageLocation ?? 'Kulkas';
+    const currentUserId = userIdRef.current;
+
+    if (isSupabaseConfigured && currentUserId) {
+      const created = await supabaseService.createIngredient(currentUserId, {
+        name: input.name.trim(),
+        category: input.category,
+        storageLocation,
+        addedDate: now,
+        expiryDate,
+        totalDays,
+        status: 'active',
+        quantity: input.quantity?.trim() || undefined,
+        note: input.note?.trim() || undefined,
+      });
+
+      const next = [created, ...dataRef.current];
+      dataRef.current = next;
+      setData(next);
+      await ingredientsStorage.save(currentUserId, next);
+      return created;
+    }
 
     const newIngredient: Ingredient = {
       id: `ing-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: input.name.trim(),
       category: input.category,
-      storageLocation: input.storageLocation ?? 'Kulkas',
+      storageLocation,
       addedDate: now,
       expiryDate,
       totalDays,
@@ -152,7 +208,7 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
     const next = [newIngredient, ...dataRef.current];
     dataRef.current = next;
     setData(next);
-    await ingredientsStorage.save(userIdRef.current, next);
+    await ingredientsStorage.save(currentUserId, next);
     return newIngredient;
   }, []);
 
@@ -161,23 +217,55 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
       id: string,
       updates: Partial<Pick<Ingredient, 'name' | 'quantity' | 'storageLocation' | 'category'>>
     ) => {
-      const next = dataRef.current.map((item) =>
-        item.id === id ? { ...item, ...updates } : item
-      );
+      const currentUserId = userIdRef.current;
+      const previous = dataRef.current;
+      const next = previous.map((item) => (item.id === id ? { ...item, ...updates } : item));
       dataRef.current = next;
       setData(next);
-      await ingredientsStorage.save(userIdRef.current, next);
+
+      if (isSupabaseConfigured && currentUserId) {
+        try {
+          const updated = await supabaseService.updateIngredient(currentUserId, id, updates);
+          const synced = dataRef.current.map((item) => (item.id === id ? updated : item));
+          dataRef.current = synced;
+          setData(synced);
+          await ingredientsStorage.save(currentUserId, synced);
+          return;
+        } catch (err) {
+          dataRef.current = previous;
+          setData(previous);
+          throw err;
+        }
+      }
+
+      await ingredientsStorage.save(currentUserId, next);
     },
     []
   );
 
   const updateIngredientStatus = useCallback(async (id: string, status: IngredientStatus) => {
-    const next = dataRef.current.map((item) =>
-      item.id === id ? { ...item, status } : item
-    );
+    const currentUserId = userIdRef.current;
+    const previous = dataRef.current;
+    const next = previous.map((item) => (item.id === id ? { ...item, status } : item));
     dataRef.current = next;
     setData(next);
-    await ingredientsStorage.save(userIdRef.current, next);
+
+    if (isSupabaseConfigured && currentUserId) {
+      try {
+        const updated = await supabaseService.updateIngredient(currentUserId, id, { status });
+        const synced = dataRef.current.map((item) => (item.id === id ? updated : item));
+        dataRef.current = synced;
+        setData(synced);
+        await ingredientsStorage.save(currentUserId, synced);
+        return;
+      } catch (err) {
+        dataRef.current = previous;
+        setData(previous);
+        throw err;
+      }
+    }
+
+    await ingredientsStorage.save(currentUserId, next);
   }, []);
 
   const value = useMemo<IngredientsContextValue>(

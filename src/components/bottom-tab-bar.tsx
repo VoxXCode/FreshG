@@ -65,8 +65,7 @@ const TabBarButton = React.memo(function TabBarButton({
   routeKey,
   label,
   focused,
-  emitter,
-  navigateToTab,
+  navigation,
   activeColor,
   inactiveColor,
 }: {
@@ -74,8 +73,7 @@ const TabBarButton = React.memo(function TabBarButton({
   routeKey?: string;
   label: string;
   focused: boolean;
-  emitter: TabBarProps['emitter'];
-  navigateToTab: TabBarProps['navigateToTab'];
+  navigation: TabBarProps['navigation'];
   activeColor: string;
   inactiveColor: string;
 }) {
@@ -83,15 +81,15 @@ const TabBarButton = React.memo(function TabBarButton({
 
   const onPress = useCallback(() => {
     const target = routeKey ?? tabDef.name;
-    const event = emitter.emit({
+    const event = navigation.emit({
       type: 'tabPress',
       target,
       canPreventDefault: true,
     });
-    if (!focused && !event.defaultPrevented && routeKey) {
-      navigateToTab(routeKey);
+    if (!focused && !event.defaultPrevented) {
+      navigation.navigate(tabDef.name);
     }
-  }, [focused, emitter, navigateToTab, routeKey, tabDef.name]);
+  }, [focused, navigation, routeKey, tabDef.name]);
 
   return (
     <TouchableOpacity
@@ -111,8 +109,7 @@ const TabBarButton = React.memo(function TabBarButton({
 
 const BottomTabBar = React.memo(function BottomTabBar({
   state,
-  emitter,
-  navigateToTab,
+  navigation,
 }: TabBarProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -156,6 +153,7 @@ const BottomTabBar = React.memo(function BottomTabBar({
   const currentRouteName = state.routes[state.index]?.name;
   if (
     currentRouteName === 'login' ||
+    currentRouteName === 'auth/callback' ||
     currentRouteName === 'scan' ||
     currentRouteName === 'notifikasi' ||
     currentRouteName === 'setting-notifikasi' ||
@@ -198,8 +196,7 @@ const BottomTabBar = React.memo(function BottomTabBar({
                 routeKey={route?.key}
                 label={t.tabs[tabDef.labelKey]}
                 focused={currentRouteName === tabDef.name}
-                emitter={emitter}
-                navigateToTab={navigateToTab}
+                navigation={navigation}
                 activeColor={colors.tabActive}
                 inactiveColor={colors.tabInactive}
               />
@@ -234,8 +231,7 @@ const BottomTabBar = React.memo(function BottomTabBar({
                 routeKey={route?.key}
                 label={t.tabs[tabDef.labelKey]}
                 focused={currentRouteName === tabDef.name}
-                emitter={emitter}
-                navigateToTab={navigateToTab}
+                navigation={navigation}
                 activeColor={colors.tabActive}
                 inactiveColor={colors.tabInactive}
               />

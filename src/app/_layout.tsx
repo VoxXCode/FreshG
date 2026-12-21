@@ -84,8 +84,9 @@ function AuthNavigationGuard() {
     if (isLoading) return;
 
     const inLoginScreen = segments[0] === 'login';
+    const inAuthCallback = (segments[0] as string) === 'auth';
 
-    if (!isAuthenticated && !inLoginScreen) {
+    if (!isAuthenticated && !inLoginScreen && !inAuthCallback) {
       console.log('[AuthGuard] Belum login. Mengarahkan ke /login...');
       router.replace('/login');
     } else if (isAuthenticated && inLoginScreen) {
@@ -107,6 +108,8 @@ function MainNavigation() {
       <GlobalLifecycleHandler />
       <GlobalNotificationHandler />
       <Tabs
+        key="tabs-full-history"
+        backBehavior="fullHistory"
         screenOptions={{
           headerShown: false,
           tabBarHideOnKeyboard: true,
@@ -126,6 +129,7 @@ function MainNavigation() {
         <Tabs.Screen name="sensor"      options={{ href: null }} />
         <Tabs.Screen name="scan"        options={{ href: null }} />
         <Tabs.Screen name="login"       options={{ href: null }} />
+        <Tabs.Screen name="auth/callback" options={{ href: null }} />
         <Tabs.Screen name="explore"     options={{ href: null }} />
       </Tabs>
     </ThemeProvider>
@@ -135,15 +139,15 @@ function MainNavigation() {
 export default function RootLayout() {
   return (
     <AppThemeProvider>
-      <PreferencesProvider>
-        <NotificationCenterProvider>
-          <AuthProvider>
+      <AuthProvider>
+        <PreferencesProvider>
+          <NotificationCenterProvider>
             <IngredientsProvider>
               <MainNavigation />
             </IngredientsProvider>
-          </AuthProvider>
-        </NotificationCenterProvider>
-      </PreferencesProvider>
+          </NotificationCenterProvider>
+        </PreferencesProvider>
+      </AuthProvider>
     </AppThemeProvider>
   );
 }

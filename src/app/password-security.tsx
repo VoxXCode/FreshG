@@ -22,6 +22,9 @@ import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
 import { useAppTranslation } from '@/constants/translations';
 import { useAuth } from '@/hooks/use-auth';
 import { api } from '@/data/services/api';
+import { authStorage } from '@/utils/auth-storage';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { supabaseService } from '@/data/services/supabase-service';
 import {
   securityStorage,
   type ActiveDeviceSession,
@@ -52,7 +55,7 @@ export default function PasswordSecurityScreen() {
   const router = useRouter();
   const { colors } = useAppTheme();
   const { t } = useAppTranslation();
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const s = useMemo(() => createStyles(colors), [colors]);
 
   const [initialSecurity] = useState<PersistedSecurityState>(() => securityStorage.loadInitialSync());
@@ -124,7 +127,7 @@ export default function PasswordSecurityScreen() {
   };
 
   const openPinSetupModal = () => {
-    setPinInput(securityStateRef.current.securityPin || '123456');
+    setPinInput('');
     setPinError(null);
     setShowPinModal(true);
   };
@@ -145,6 +148,13 @@ export default function PasswordSecurityScreen() {
       settings: nextSettings,
       securityPin: cleaned,
     });
+    if (isSupabaseConfigured && supabase) {
+      void supabase.auth.getSession().then(({ data: { session } }) => {
+        if (session?.refresh_token) {
+          void authStorage.setBiometricRefreshToken(session.refresh_token);
+        }
+      });
+    }
     setShowPinModal(false);
   };
 
@@ -152,6 +162,10 @@ export default function PasswordSecurityScreen() {
     if (key === 'biometricOrPinEnabled' && value) {
       openPinSetupModal();
       return;
+    }
+
+    if (key === 'biometricOrPinEnabled' && !value) {
+      void authStorage.clearBiometricRefreshToken();
     }
 
     const nextSettings: SecuritySettings = {
@@ -193,10 +207,27 @@ export default function PasswordSecurityScreen() {
 
     setIsSavingPassword(true);
     try {
-      await api.changePassword({
-        currentPassword,
-        newPassword,
-      });
+      if (isSupabaseConfigured && supabase && user?.email) {
+        const { error: verifyErr } = await supabase.auth.signInWithPassword({
+          email: user.email,
+          password: currentPassword,
+        });
+        if (verifyErr) {
+          throw new Error('Password lama yang Anda masukkan salah.');
+        }
+
+        const { error: updateErr } = await supabase.auth.updateUser({
+          password: newPassword,
+        });
+        if (updateErr) {
+          throw new Error(updateErr.message);
+        }
+      } else {
+        await api.changePassword({
+          currentPassword,
+          newPassword,
+        });
+      }
 
       const refreshed = await securityStorage.load();
       securityStateRef.current = refreshed;
@@ -237,6 +268,9 @@ export default function PasswordSecurityScreen() {
 
   const handleConfirmModalAction = async () => {
     if (confirmActionModal === 'signout_all') {
+      if (isSupabaseConfigured && supabase) {
+        void supabase.auth.signOut({ scope: 'others' }).catch(() => {});
+      }
       const onlyCurrent = devices.filter((d) => d.isCurrent);
       setDevices(onlyCurrent);
       persistSecurityUpdate({ devices: onlyCurrent });
@@ -256,7 +290,13 @@ export default function PasswordSecurityScreen() {
       setIsDeletingAccount(true);
       setDangerError(null);
       try {
-        await api.deleteAccount();
+        await authStorage.clearBiometricRefreshToken();
+        if (isSupabaseConfigured && user?.id) {
+          await supabaseService.deleteUserData(user.id);
+          await securityStorage.clear();
+        } else {
+          await api.deleteAccount();
+        }
         await logout();
         setConfirmActionModal(null);
         router.replace('/login');
@@ -324,7 +364,13 @@ export default function PasswordSecurityScreen() {
       <View style={s.headerContainer}>
         <TouchableOpacity
           style={s.backBtn}
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/profile');
+            }
+          }}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityLabel={t.settings.backA11y}
         >
