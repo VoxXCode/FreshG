@@ -19,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { BottomTabInset } from '@/constants/theme';
 import { todoApi, TodoApiError } from '@/data/services/todo-api';
+import { useNotificationCenter } from '@/context/notification-context';
 import type { TodoItem } from '@/types/todo';
 
 const C = {
@@ -111,6 +112,7 @@ const TodoRowCard = React.memo(function TodoRowCard({
 });
 
 export default function TodoAsyncScreen() {
+  const { addNotification } = useNotificationCenter();
 
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [rawServerTodos, setRawServerTodos] = useState<TodoItem[]>([]);
@@ -240,6 +242,14 @@ export default function TodoAsyncScreen() {
       setTodos(combineWithLocal(rawServerTodos, nextCreated, statusOverrides, deletedIds));
       setNewTitle('');
       setShowAddModal(false);
+      addNotification({
+        title: 'Belanjaan Baru Ditambahkan',
+        subtitle: `"${trimmed}" telah masuk ke daftar belanja Anda.`,
+        iconName: 'cart-plus',
+        iconColor: '#0284c7',
+        iconBg: '#e0f2fe',
+        targetScreen: '/todo',
+      });
       Alert.alert('Sukses Ditambahkan', `"${trimmed}" berhasil disimpan ke daftar belanja.`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Gagal menambahkan tugas.';
@@ -258,19 +268,37 @@ export default function TodoAsyncScreen() {
       const nextOverrides = { ...statusOverrides, [item.id]: newStatus };
       setStatusOverrides(nextOverrides);
       setTodos(combineWithLocal(rawServerTodos, userCreatedTodos, nextOverrides, deletedIds));
+      if (newStatus) {
+        addNotification({
+          title: 'Belanjaan Selesai Dibeli ✓',
+          subtitle: `"${item.title}" telah ditandai selesai pada daftar belanja.`,
+          iconName: 'cart-check',
+          iconColor: '#16a34a',
+          iconBg: '#dcfce7',
+          targetScreen: '/todo',
+        });
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Gagal memperbarui status.';
       Alert.alert('Error', msg);
     } finally {
       setUpdatingId(null);
     }
-  }, [combineWithLocal, deletedIds, rawServerTodos, statusOverrides, userCreatedTodos]);
+  }, [combineWithLocal, deletedIds, rawServerTodos, statusOverrides, userCreatedTodos, addNotification]);
 
   const executeDelete = useCallback(async (item: TodoItem) => {
     const nextDeleted = [...deletedIds, item.id];
     setDeletedIds(nextDeleted);
     setUserCreatedTodos(prev => prev.filter(t => t.id !== item.id));
     setTodos(prev => prev.filter(t => t.id !== item.id));
+    addNotification({
+      title: 'Item Belanja Dihapus',
+      subtitle: `"${item.title}" dihapus dari daftar belanja.`,
+      iconName: 'cart-remove',
+      iconColor: '#dc2626',
+      iconBg: '#fee2e2',
+      targetScreen: '/todo',
+    });
 
     try {
       await todoApi.deleteTodo(item.id);
@@ -282,7 +310,7 @@ export default function TodoAsyncScreen() {
         Alert.alert('Perhatian', msg);
       }
     }
-  }, [deletedIds]);
+  }, [deletedIds, addNotification]);
 
   const handleDeleteTodo = useCallback((item: TodoItem) => {
     if (Platform.OS === 'web') {

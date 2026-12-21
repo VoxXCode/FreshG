@@ -17,6 +17,7 @@ import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { BottomTabInset } from '@/constants/theme';
 import { useIngredients } from '@/hooks/use-ingredients';
 import { useRecipes, useGuides, useRecipeDetail } from '@/hooks/use-recipes';
+import { useNotificationCenter } from '@/context/notification-context';
 import { ApiStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import { formatRupiah } from '@/utils/format';
@@ -56,7 +57,13 @@ const C = {
   background:         '#f8f9ff',
 };
 
-const TopAppBar = React.memo(function TopAppBar({ urgentCount = 0 }: { urgentCount?: number }) {
+const TopAppBar = React.memo(function TopAppBar({
+  urgentCount = 0,
+  onOpenNotifications,
+}: {
+  urgentCount?: number;
+  onOpenNotifications?: () => void;
+}) {
   return (
     <SafeAreaView edges={['top']} style={{ backgroundColor: C.surface }}>
       <View style={appBar.header}>
@@ -68,7 +75,7 @@ const TopAppBar = React.memo(function TopAppBar({ urgentCount = 0 }: { urgentCou
             </View>
           </View>
         </View>
-        <TouchableOpacity style={appBar.bellBtn} activeOpacity={0.8}>
+        <TouchableOpacity style={appBar.bellBtn} activeOpacity={0.8} onPress={onOpenNotifications}>
           <MaterialIcons name="notifications" size={24} color={C.onSurface} />
           {urgentCount > 0 && (
             <View style={appBar.bellBadge}>
@@ -224,6 +231,7 @@ const GuideCard = React.memo(function GuideCard({ guide }: { guide: Guide }) {
 
 export default function TipsScreen() {
   const router = useRouter();
+  const { unreadCount, addNotification } = useNotificationCenter();
   const [activeCategory, setActiveCategory] = useState<string>('chicken');
   const { data: ingredients } = useIngredients();
   const {
@@ -252,7 +260,19 @@ export default function TipsScreen() {
   const handleOpenRecipe = useCallback((recipe: Recipe) => {
     loadDetail(recipe.id);
     setModalVisible(true);
-  }, [loadDetail]);
+    addNotification({
+      title: `Membuka Resep: ${recipe.title}`,
+      subtitle: `Estimasi masak ${recipe.cookTimeMinutes} menit • ${recipe.ingredientsAvailable}/${recipe.ingredientsTotal} bahan tersedia.`,
+      iconName: 'book-open-page-variant-outline',
+      iconColor: '#d97706',
+      iconBg: '#fef3c7',
+      targetScreen: '/tips',
+    });
+  }, [loadDetail, addNotification]);
+
+  const handleOpenNotifications = useCallback(() => {
+    router.push('/notifikasi');
+  }, [router]);
 
   const handleRetryAll = useCallback(() => {
     refetchRecipes();
@@ -270,7 +290,10 @@ export default function TipsScreen() {
   return (
     <View style={s.root}>
       <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
-      <TopAppBar urgentCount={critical.length} />
+      <TopAppBar
+        urgentCount={unreadCount}
+        onOpenNotifications={handleOpenNotifications}
+      />
       <OfflineBanner onRetryAll={handleRetryAll} />
 
       <ScrollView

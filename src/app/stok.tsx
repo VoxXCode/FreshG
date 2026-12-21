@@ -18,6 +18,7 @@ import { MaterialIcons, MaterialCommunityIcons, Feather } from '@expo/vector-ico
 import { useRouter } from 'expo-router';
 import { BottomTabInset } from '@/constants/theme';
 import { useIngredients } from '@/hooks/use-ingredients';
+import { useNotificationCenter } from '@/context/notification-context';
 import { ApiStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import {
@@ -172,6 +173,7 @@ const IngredientCard = React.memo(function IngredientCard({
 export default function StokScreen() {
   const router = useRouter();
   const { data, loading, isRetrying, error, refetch } = useIngredients();
+  const { addNotification } = useNotificationCenter();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<string>('all');
@@ -263,14 +265,34 @@ export default function StokScreen() {
         storageLocation: editForm.storageLocation,
       },
     }));
+    addNotification({
+      title: `Stok "${editForm.name.trim()}" Diperbarui`,
+      subtitle: `Disimpan di ${editForm.storageLocation}${editForm.quantity.trim() ? ` (${editForm.quantity.trim()})` : ''}.`,
+      iconName: 'fridge-outline',
+      iconColor: '#064e3b',
+      iconBg: '#dcfce7',
+      targetScreen: '/stok',
+    });
     setEditingItem(null);
-  }, [editingItem, editForm]);
+  }, [editingItem, editForm, addNotification]);
 
   const handleDelete = useCallback((item: Ingredient) => {
+    const confirmDelete = () => {
+      setStatusOverrides(prev => ({ ...prev, [item.id]: 'discarded' }));
+      addNotification({
+        title: `Bahan "${item.name}" Dihapus`,
+        subtitle: `Bahan dari ${item.storageLocation} telah dihapus dari daftar stok aktif.`,
+        iconName: 'delete-outline',
+        iconColor: '#dc2626',
+        iconBg: '#fee2e2',
+        targetScreen: '/stok',
+      });
+    };
+
     if (Platform.OS === 'web') {
       const ok = window.confirm(`Apakah Anda yakin ingin menghapus "${item.name}" dari stok?`);
       if (ok) {
-        setStatusOverrides(prev => ({ ...prev, [item.id]: 'discarded' }));
+        confirmDelete();
       }
       return;
     }
@@ -283,19 +305,29 @@ export default function StokScreen() {
         {
           text: 'Hapus',
           style: 'destructive',
-          onPress: () => {
-            setStatusOverrides(prev => ({ ...prev, [item.id]: 'discarded' }));
-          },
+          onPress: confirmDelete,
         },
       ]
     );
-  }, []);
+  }, [addNotification]);
 
   const handleUse = useCallback((item: Ingredient) => {
+    const confirmUse = () => {
+      setStatusOverrides(prev => ({ ...prev, [item.id]: 'used' }));
+      addNotification({
+        title: `"${item.name}" Selesai Dimasak 🍳`,
+        subtitle: `Bahan dari ${item.storageLocation} telah ditandai habis digunakan.`,
+        iconName: 'pot-steam-outline',
+        iconColor: '#16a34a',
+        iconBg: '#dcfce7',
+        targetScreen: '/stok',
+      });
+    };
+
     if (Platform.OS === 'web') {
       const ok = window.confirm(`Bahan "${item.name}" sudah digunakan untuk memasak?`);
       if (ok) {
-        setStatusOverrides(prev => ({ ...prev, [item.id]: 'used' }));
+        confirmUse();
       }
       return;
     }
@@ -307,13 +339,11 @@ export default function StokScreen() {
         { text: 'Batal', style: 'cancel' },
         {
           text: 'Ya, Digunakan',
-          onPress: () => {
-            setStatusOverrides(prev => ({ ...prev, [item.id]: 'used' }));
-          },
+          onPress: confirmUse,
         },
       ]
     );
-  }, []);
+  }, [addNotification]);
 
   return (
     <View style={s.root}>

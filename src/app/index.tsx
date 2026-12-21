@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -29,6 +29,7 @@ import { DEFAULT_AVATAR_URL } from '@/types/user';
 import { BottomTabInset } from '@/constants/theme';
 import { useAuth } from '@/hooks/use-auth';
 import { usePreferences } from '@/context/preferences-context';
+import { useNotificationCenter } from '@/context/notification-context';
 import { useIngredients } from '@/hooks/use-ingredients';
 import { ApiStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
@@ -357,18 +358,20 @@ export default function HomeScreen() {
     preferences: { favoriteTipIds: favorites },
     toggleFavoriteTip: toggleFavorite,
   } = usePreferences();
+  const { unreadCount, addNotification, syncIngredientAlerts } = useNotificationCenter();
   const { data, loading, isRetrying, error, refetch } = useIngredients();
+
+  useEffect(() => {
+    if (data && data.length > 0) {
+      syncIngredientAlerts(data);
+    }
+  }, [data, syncIngredientAlerts]);
 
   const profileAvatarUrl = user?.avatarUrl || DEFAULT_AVATAR_URL;
   const profileName = user?.name || 'Pengguna';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('see_all');
-
-  const urgentCount = useMemo(() => {
-    if (!data) return 0;
-    return data.filter(i => i.status === 'active' && getDaysUntilExpiry(i.expiryDate) <= 2).length;
-  }, [data]);
 
   const apiRecipeTips = useMemo<RecipeTip[]>(() => {
     if (!data) return [];
@@ -446,8 +449,22 @@ export default function HomeScreen() {
   }, []);
 
   const handleToggleFavorite = useCallback((id: string) => {
+    const wasFav = !!favorites[id];
     toggleFavorite(id);
-  }, [toggleFavorite]);
+    if (!wasFav) {
+      const tip = allTips.find(t => t.id === id);
+      if (tip) {
+        addNotification({
+          title: 'Resep Disimpan ke Favorit ❤️',
+          subtitle: `"${tip.name}" (${tip.savingLabel}) ditambahkan ke daftar favorit Anda.`,
+          iconName: 'heart-outline',
+          iconColor: '#e11d48',
+          iconBg: '#ffe4e6',
+          targetScreen: '/tips',
+        });
+      }
+    }
+  }, [toggleFavorite, favorites, allTips, addNotification]);
 
   return (
     <View style={s.root}>
@@ -514,9 +531,11 @@ export default function HomeScreen() {
             accessibilityLabel="Pusat Notifikasi"
           >
             <Ionicons name="notifications-outline" size={26} color={C.primary} />
-            <View style={s.cartBadge}>
-              <Text style={s.cartBadgeText}>{urgentCount > 0 ? urgentCount : 1}</Text>
-            </View>
+            {unreadCount > 0 && (
+              <View style={s.cartBadge}>
+                <Text style={s.cartBadgeText}>{unreadCount}</Text>
+              </View>
+            )}
           </TouchableOpacity>
         </View>
       </SafeAreaView>

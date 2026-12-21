@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,8 @@ import {
   StatusBar,
   Switch,
   Platform,
+  Alert,
+  Clipboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -16,15 +18,54 @@ import { useRouter } from 'expo-router';
 import { BottomTabInset } from '@/constants/theme';
 import { useAuth } from '@/hooks/use-auth';
 import { usePreferences } from '@/context/preferences-context';
+import { usePushNotifications } from '@/hooks/use-push-notifications';
 import { DEFAULT_AVATAR_URL } from '@/types/user';
 
 export default function SettingNotifikasiScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { expoPushToken, sendTestNotification } = usePushNotifications();
   const {
     preferences: { notifications },
     setNotificationSetting,
   } = usePreferences();
+
+  const [copiedToken, setCopiedToken] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopyToken = () => {
+    if (expoPushToken) {
+      Clipboard.setString(expoPushToken);
+      setCopiedToken(true);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedToken(false);
+        copyTimerRef.current = null;
+      }, 2000);
+    } else {
+      Alert.alert('Info', 'Push Token simulator aktif.');
+    }
+  };
+
+  const handleTriggerTest = async (type: 'expiry' | 'recipe' | 'todo') => {
+    try {
+      await sendTestNotification(type, undefined, 1);
+      Alert.alert('Sukses', 'Notifikasi uji berhasil dikirim ke perangkat!');
+    } catch {
+      Alert.alert('Info', 'Notifikasi dijadwalkan.');
+    }
+  };
 
   const avatarUrl = user?.avatarUrl || DEFAULT_AVATAR_URL;
   const displayName = user?.name || 'Pengguna';
@@ -165,6 +206,65 @@ export default function SettingNotifikasiScreen() {
               />
             </View>
           ))}
+        </View>
+
+        <Text style={s.sectionHeader}>TOKEN PERANGKAT</Text>
+
+        <View style={s.groupCard}>
+          <TouchableOpacity
+            style={s.settingRow}
+            activeOpacity={0.75}
+            onPress={handleCopyToken}
+          >
+            <View style={s.itemLeft}>
+              <View style={s.iconWrap}>
+                <Feather
+                  name={copiedToken ? 'check' : 'copy'}
+                  size={18}
+                  color="#16a34a"
+                />
+              </View>
+              <View style={s.textCol}>
+                <Text style={s.settingTitle}>
+                  {copiedToken ? 'Token Berhasil Disalin!' : 'Expo Push Token'}
+                </Text>
+                <Text style={s.settingSubtitle} numberOfLines={1}>
+                  {expoPushToken ? expoPushToken : 'Token simulator terdeteksi'}
+                </Text>
+              </View>
+            </View>
+            <Feather name="chevron-right" size={18} color="#cbd5e1" />
+          </TouchableOpacity>
+        </View>
+
+        <Text style={s.sectionHeader}>UJI NOTIFIKASI</Text>
+
+        <View style={s.testCard}>
+          <View style={s.testBtnGrid}>
+            <TouchableOpacity
+              style={s.testChip}
+              activeOpacity={0.75}
+              onPress={() => handleTriggerTest('expiry')}
+            >
+              <Text style={s.testChipTxt}>+ Bahan Kedaluwarsa</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={s.testChip}
+              activeOpacity={0.75}
+              onPress={() => handleTriggerTest('recipe')}
+            >
+              <Text style={s.testChipTxt}>+ Rekomendasi Resep</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={s.testChip}
+              activeOpacity={0.75}
+              onPress={() => handleTriggerTest('todo')}
+            >
+              <Text style={s.testChipTxt}>+ Pengingat Belanja</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={s.infoBox}>
@@ -345,5 +445,35 @@ const s = StyleSheet.create({
     color: '#064e3b',
     lineHeight: 18,
     fontWeight: '500',
+  },
+  testCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 1.5,
+  },
+  testBtnGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  testChip: {
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  testChipTxt: {
+    fontSize: 12,
+    color: '#064e3b',
+    fontWeight: '600',
   },
 });

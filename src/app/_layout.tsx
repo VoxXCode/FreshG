@@ -8,6 +8,7 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import BottomTabBar from '@/components/bottom-tab-bar';
 import { AuthProvider, useAuth } from '@/context/auth-context';
 import { PreferencesProvider, usePreferences } from '@/context/preferences-context';
+import { NotificationCenterProvider, useNotificationCenter } from '@/context/notification-context';
 import { useAppState } from '@/hooks/use-app-state';
 
 LogBox.ignoreAllLogs(true);
@@ -16,9 +17,23 @@ SplashScreen.preventAutoHideAsync();
 
 function GlobalNotificationHandler() {
   const router = useRouter();
+  const { addNotification } = useNotificationCenter();
 
   useEffect(() => {
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      const { title, body, data } = notification.request.content;
+      const payloadData = data as { screen?: string } | undefined;
+      addNotification({
+        title: title || 'Notifikasi FreshG',
+        subtitle: body || 'Anda memiliki pembaruan baru di FreshG.',
+        iconName: 'bell-ring-outline',
+        iconColor: '#064e3b',
+        iconBg: '#dcfce7',
+        targetScreen: payloadData?.screen,
+      });
+    });
+
+    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response?.notification?.request?.content?.data as { screen?: string } | undefined;
       if (data?.screen) {
         console.log('[RootLayout] Deep linking via notification tap ke:', data.screen);
@@ -31,9 +46,10 @@ function GlobalNotificationHandler() {
     });
 
     return () => {
-      subscription.remove();
+      receivedSub.remove();
+      responseSub.remove();
     };
-  }, [router]);
+  }, [router, addNotification]);
 
   return null;
 }
@@ -116,9 +132,11 @@ function MainNavigation() {
 export default function RootLayout() {
   return (
     <PreferencesProvider>
-      <AuthProvider>
-        <MainNavigation />
-      </AuthProvider>
+      <NotificationCenterProvider>
+        <AuthProvider>
+          <MainNavigation />
+        </AuthProvider>
+      </NotificationCenterProvider>
     </PreferencesProvider>
   );
 }

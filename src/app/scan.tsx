@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -8,11 +8,15 @@ import {
   Modal,
   Platform,
   ActivityIndicator,
+  TextInput,
+  FlatList,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useNotificationCenter } from '@/context/notification-context';
+import { pluService, type PluItem } from '@/data/services/plu-service';
 
 const C = {
   primary:            '#006c49',
@@ -34,12 +38,15 @@ const SAMPLE_BARCODES: Record<string, { name: string; category: string; days: nu
 
 export default function CameraScanScreen() {
   const router = useRouter();
+  const { addNotification } = useNotificationCenter();
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
 
   const [facing, setFacing] = useState<'back' | 'front'>('back');
   const [torch, setTorch] = useState<boolean>(false);
   const [scanned, setScanned] = useState<boolean>(false);
+  const [showPluModal, setShowPluModal] = useState<boolean>(false);
+  const [pluQuery, setPluQuery] = useState<string>('');
   const [scannedItem, setScannedItem] = useState<{
     name: string;
     category: string;
@@ -47,11 +54,30 @@ export default function CameraScanScreen() {
     code: string;
   } | null>(null);
 
+  const pluResults = useMemo(() => pluService.search(pluQuery, 30), [pluQuery]);
+
+  const handleSelectPluItem = useCallback((item: PluItem) => {
+    const isOrganic = pluQuery.trim().length === 5 && pluQuery.trim().startsWith('9');
+    const mapped = pluService.mapToProduce(item, isOrganic);
+    setShowPluModal(false);
+    setScanned(true);
+    setScannedItem(mapped);
+  }, [pluQuery]);
+
   const handleBarcodeScanned = useCallback((result: BarcodeScanningResult) => {
     if (scanned) return;
     setScanned(true);
 
-    const code = result.data;
+    const code = result.data.trim();
+    const pluMatch = pluService.findByCode(code);
+
+    if (pluMatch) {
+      const mapped = pluService.mapToProduce(pluMatch.item, pluMatch.isOrganic);
+      console.log('[Camera] PLU IFPS terdeteksi:', mapped.code, mapped.name);
+      setScannedItem(mapped);
+      return;
+    }
+
     const found = SAMPLE_BARCODES[code] || SAMPLE_BARCODES['DEFAULT'];
 
     console.log('[Camera] Barcode terdeteksi:', code, found.name);
@@ -181,16 +207,102 @@ export default function CameraScanScreen() {
         </View>
 
         <View style={s.bottomBar}>
-          <TouchableOpacity
-            style={s.simulateScanBtn}
-            onPress={handleSimulateScan}
-            activeOpacity={0.8}
-          >
-            <MaterialCommunityIcons name="barcode-scan" size={18} color="#ffffff" />
-            <Text style={s.simulateScanTxt}>Uji Scan Barcode (Simulasi)</Text>
-          </TouchableOpacity>
+          <View style={s.bottomActionRow}>
+            <TouchableOpacity
+              style={s.simulateScanBtn}
+              onPress={handleSimulateScan}
+              activeOpacity={0.8}
+            >
+              <MaterialCommunityIcons name="barcode-scan" size={18} color="#ffffff" />
+              <Text style={s.simulateScanTxt}>Uji Scan</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={s.pluSearchBtn}
+              onPress={() => setShowPluModal(true)}
+              activeOpacity={0.8}
+            >
+              <MaterialIcons name="search" size={18} color="#ffffff" />
+              <Text style={s.simulateScanTxt}>Cari PLU ({pluService.getTotalCount()})</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </SafeAreaView>
+
+      <Modal
+        visible={showPluModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowPluModal(false)}
+      >
+        <View style={s.modalBackdrop}>
+          <View style={s.pluModalCard}>
+            <View style={s.pluModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.modalTitle}>Cari Kode PLU (IFPS)</Text>
+                <Text style={s.pluModalSub}>
+                  {pluService.getTotalCount()} data resmi buah & sayur segar
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowPluModal(false)}
+                style={s.pluCloseBtn}
+              >
+                <MaterialIcons name="close" size={20} color={C.onSurface} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={s.pluSearchBox}>
+              <MaterialIcons name="search" size={18} color={C.outline} />
+              <TextInput
+                style={s.pluSearchInput}
+                placeholder="Ketik kode PLU (mis. 4011) atau nama (Apple)..."
+                placeholderTextColor="#94a3b8"
+                value={pluQuery}
+                onChangeText={setPluQuery}
+                autoCapitalize="none"
+              />
+              {pluQuery.length > 0 && (
+                <TouchableOpacity onPress={() => setPluQuery('')}>
+                  <MaterialIcons name="close" size={18} color={C.outline} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <FlatList
+              data={pluResults}
+              keyExtractor={(item) => item.plu}
+              style={s.pluList}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                <Text style={s.pluEmptyTxt}>
+                  Kode PLU atau bahan &ldquo;{pluQuery}&rdquo; tidak ditemukan.
+                </Text>
+              }
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={s.pluItemRow}
+                  activeOpacity={0.75}
+                  onPress={() => handleSelectPluItem(item)}
+                >
+                  <View style={s.pluBadge}>
+                    <Text style={s.pluBadgeTxt}>{item.plu}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.pluItemName} numberOfLines={1}>
+                      {item.commodity}{item.variety ? ` • ${item.variety}` : ''}
+                    </Text>
+                    <Text style={s.pluItemMeta} numberOfLines={1}>
+                      {item.category}{item.size ? ` • ${item.size}` : ''}
+                    </Text>
+                  </View>
+                  <MaterialIcons name="chevron-right" size={20} color="#94a3b8" />
+                </TouchableOpacity>
+              )}
+            />
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={scannedItem !== null}
@@ -224,6 +336,16 @@ export default function CameraScanScreen() {
             <TouchableOpacity
               style={s.addStockBtn}
               onPress={() => {
+                if (scannedItem) {
+                  addNotification({
+                    title: `Restok ${scannedItem.name} Berhasil`,
+                    subtitle: `Dipindai via barcode (${scannedItem.code}) • Estimasi tahan +${scannedItem.days} hari.`,
+                    iconName: 'barcode-scan',
+                    iconColor: '#064e3b',
+                    iconBg: '#dcfce7',
+                    targetScreen: '/stok',
+                  });
+                }
                 setScannedItem(null);
                 setScanned(false);
                 router.replace('/stok');
@@ -412,6 +534,11 @@ const s = StyleSheet.create({
     paddingBottom: 24,
     alignItems: 'center',
   },
+  bottomActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   simulateScanBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -419,7 +546,18 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(0, 108, 73, 0.85)',
     borderWidth: 1,
     borderColor: '#34d399',
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 14,
+  },
+  pluSearchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    borderWidth: 1,
+    borderColor: '#94a3b8',
+    paddingHorizontal: 16,
     paddingVertical: 12,
     borderRadius: 14,
   },
@@ -427,6 +565,89 @@ const s = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#ffffff',
+  },
+  pluModalCard: {
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    padding: 20,
+    maxHeight: '78%',
+    gap: 12,
+  },
+  pluModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  pluModalSub: {
+    fontSize: 12,
+    color: C.outline,
+    marginTop: 2,
+  },
+  pluCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pluSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    height: 44,
+    gap: 8,
+  },
+  pluSearchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: C.onSurface,
+    paddingVertical: 0,
+  },
+  pluList: {
+    maxHeight: 360,
+  },
+  pluEmptyTxt: {
+    textAlign: 'center',
+    color: C.outline,
+    fontSize: 13,
+    paddingVertical: 24,
+  },
+  pluItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+    gap: 10,
+  },
+  pluBadge: {
+    backgroundColor: '#dcfce7',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    minWidth: 56,
+    alignItems: 'center',
+  },
+  pluBadgeTxt: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#064e3b',
+  },
+  pluItemName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: C.onSurface,
+  },
+  pluItemMeta: {
+    fontSize: 11,
+    color: C.outline,
+    marginTop: 2,
   },
   modalBackdrop: {
     flex: 1,
