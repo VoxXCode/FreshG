@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,163 +9,97 @@ import {
   Platform,
   Modal,
   Pressable,
-  Alert,
-  Clipboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { BottomTabInset } from '@/constants/theme';
-import { usePushNotifications } from '@/hooks/use-push-notifications';
-
-interface NotificationItem {
-  id: string;
-  title: string;
-  subtitle: string;
-  time: string;
-  iconName: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
-  iconColor: string;
-  iconBg: string;
-  unread?: boolean;
-  hasActions?: boolean;
-}
+import {
+  useNotificationCenter,
+  type ActivityNotificationItem,
+} from '@/context/notification-context';
+import { useIngredients } from '@/hooks/use-ingredients';
 
 interface NotificationGroup {
   sectionTitle: string;
-  items: NotificationItem[];
+  items: ActivityNotificationItem[];
 }
 
-const FRESHG_NOTIFICATION_GROUPS: NotificationGroup[] = [
-  {
-    sectionTitle: 'Hari Ini',
-    items: [
-      {
-        id: 'notif-1',
-        title: 'Bayam & Wortel Mendekati Kedaluwarsa',
-        subtitle: 'Sisa 1 hari lagi di chiller kulkas. Masak segera untuk sup hangat hari ini.',
-        time: '09:41',
-        iconName: 'clock-alert-outline',
-        iconColor: '#ef4444',
-        iconBg: '#fee2e2',
-        unread: true,
-      },
-      {
-        id: 'notif-2',
-        title: 'Restok Telur Ayam Kampung Berhasil',
-        subtitle: '10 butir telur ayam telah dicatat ke rak kulkas Anda.',
-        time: '08:20',
-        iconName: 'fridge-outline',
-        iconColor: '#064e3b',
-        iconBg: '#dcfce7',
-        unread: true,
-      },
-    ],
-  },
-  {
-    sectionTitle: 'Kemarin',
-    items: [
-      {
-        id: 'notif-3',
-        title: 'Sup Bayam Jagung Selesai Dimasak',
-        subtitle: 'Berhasil menghemat estimasi Rp 45.000 dari pengolahan bahan sisa.',
-        time: '17:00',
-        iconName: 'pot-steam-outline',
-        iconColor: '#16a34a',
-        iconBg: '#dcfce7',
-      },
-      {
-        id: 'notif-4',
-        title: 'Ide Olahan Daging & Sayur Tersedia',
-        subtitle: 'Lihat 3 kreasi resep tumisan lezat berbasis bahan yang ada di kulkas.',
-        time: '12:00',
-        iconName: 'book-open-page-variant-outline',
-        iconColor: '#d97706',
-        iconBg: '#fef3c7',
-      },
-    ],
-  },
-  {
-    sectionTitle: '27 November 2024',
-    items: [
-      {
-        id: 'notif-5',
-        title: 'Pengingat Belanja Mingguan Pasar',
-        subtitle: '3 bahan belanjaan belum Anda centang pada daftar belanja.',
-        time: '12:05',
-        iconName: 'cart-outline',
-        iconColor: '#0284c7',
-        iconBg: '#e0f2fe',
-      },
-      {
-        id: 'notif-6',
-        title: 'Diskon Buah & Sayur Segar 25%',
-        subtitle: 'Promo pasar organik mitra FreshG hari ini untuk stok akhir pekan.',
-        time: '09:00',
-        iconName: 'tag-outline',
-        iconColor: '#d97706',
-        iconBg: '#fef3c7',
-      },
-    ],
-  },
-  {
-    sectionTitle: '26 November 2024',
-    items: [
-      {
-        id: 'notif-7',
-        title: 'Selamat Datang di FreshG! 🌿',
-        subtitle: 'Mulai kelola kulkas Anda, rencanakan belanja segar, dan cegah pemborosan bahan pangan.',
-        time: '13:30',
-        iconName: 'sprout',
-        iconColor: '#064e3b',
-        iconBg: '#dcfce7',
-        hasActions: true,
-      },
-    ],
-  },
-];
+function getSectionLabel(timestamp: number): string {
+  const target = new Date(timestamp);
+  const now = new Date();
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+  const targetDayStart = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+
+  if (targetDayStart >= startOfToday) return 'Hari Ini';
+  if (targetDayStart >= startOfYesterday) return 'Kemarin';
+
+  return target.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+function formatTimeHHMM(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
 
 export default function NotificationScreen() {
   const router = useRouter();
-  const { expoPushToken, sendTestNotification } = usePushNotifications();
-
-  const [showMenuModal, setShowMenuModal] = useState(false);
-  const [copiedToken, setCopiedToken] = useState(false);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const {
+    notifications,
+    unreadCount,
+    markAsRead,
+    markAllAsRead,
+    clearNotifications,
+    syncIngredientAlerts,
+  } = useNotificationCenter();
+  const { data: ingredients } = useIngredients();
 
   useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleCopyToken = () => {
-    if (expoPushToken) {
-      Clipboard.setString(expoPushToken);
-      setCopiedToken(true);
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = setTimeout(() => {
-        setCopiedToken(false);
-        copyTimerRef.current = null;
-      }, 2000);
-    } else {
-      Alert.alert('Info', 'Push Token simulator aktif.');
+    if (ingredients && ingredients.length > 0) {
+      syncIngredientAlerts(ingredients);
     }
-  };
+  }, [ingredients, syncIngredientAlerts]);
 
-  const handleTriggerTest = async (type: 'expiry' | 'recipe' | 'todo') => {
-    setShowMenuModal(false);
-    try {
-      await sendTestNotification(type, undefined, 1);
-      Alert.alert('Sukses', 'Notifikasi uji berhasil dikirim ke perangkat!');
-    } catch {
-      Alert.alert('Info', 'Notifikasi dijadwalkan.');
+  const notificationGroups = useMemo<NotificationGroup[]>(() => {
+    const groupsMap = new Map<string, ActivityNotificationItem[]>();
+    const sorted = [...notifications].sort((a, b) => b.createdAt - a.createdAt);
+
+    for (const item of sorted) {
+      const sectionTitle = getSectionLabel(item.createdAt);
+      const existing = groupsMap.get(sectionTitle);
+      if (existing) {
+        existing.push(item);
+      } else {
+        groupsMap.set(sectionTitle, [item]);
+      }
     }
-  };
+
+    return Array.from(groupsMap.entries()).map(([sectionTitle, items]) => ({
+      sectionTitle,
+      items,
+    }));
+  }, [notifications]);
+
+  const handlePressNotification = useCallback(
+    (item: ActivityNotificationItem) => {
+      markAsRead(item.id);
+      if (item.targetScreen) {
+        router.push(item.targetScreen as any);
+      }
+    },
+    [markAsRead, router]
+  );
+
+  const [showMenuModal, setShowMenuModal] = useState(false);
 
   return (
     <View style={s.root}>
@@ -198,13 +132,18 @@ export default function NotificationScreen() {
         contentContainerStyle={[s.scrollContent, { paddingBottom: BottomTabInset + 40 }]}
         showsVerticalScrollIndicator={false}
       >
-        {FRESHG_NOTIFICATION_GROUPS.map(group => (
+        {notificationGroups.map(group => (
           <View key={group.sectionTitle} style={s.groupContainer}>
             <Text style={s.groupHeader}>{group.sectionTitle}</Text>
 
             <View style={s.groupCard}>
               {group.items.map((item, idx) => (
-                <View key={item.id} style={[s.itemCard, idx > 0 && s.itemDivider]}>
+                <TouchableOpacity
+                  key={item.id}
+                  style={[s.itemCard, idx > 0 && s.itemDivider]}
+                  activeOpacity={0.75}
+                  onPress={() => handlePressNotification(item)}
+                >
                   <View style={[s.iconBox, { backgroundColor: item.iconBg }]}>
                     <MaterialCommunityIcons name={item.iconName} size={22} color={item.iconColor} />
                   </View>
@@ -215,7 +154,7 @@ export default function NotificationScreen() {
                         {item.title}
                       </Text>
                       <View style={s.timeRow}>
-                        <Text style={s.itemTime}>{item.time}</Text>
+                        <Text style={s.itemTime}>{formatTimeHHMM(item.createdAt)}</Text>
                         {item.unread && <View style={s.unreadDot} />}
                       </View>
                     </View>
@@ -229,7 +168,10 @@ export default function NotificationScreen() {
                         <TouchableOpacity
                           style={s.primaryActionBtn}
                           activeOpacity={0.8}
-                          onPress={() => router.push('/scan')}
+                          onPress={() => {
+                            markAsRead(item.id);
+                            router.push('/scan');
+                          }}
                         >
                           <Text style={s.primaryActionTxt}>Coba Scan Bahan</Text>
                         </TouchableOpacity>
@@ -237,14 +179,17 @@ export default function NotificationScreen() {
                         <TouchableOpacity
                           style={s.secondaryActionBtn}
                           activeOpacity={0.8}
-                          onPress={() => router.push('/stok')}
+                          onPress={() => {
+                            markAsRead(item.id);
+                            router.push('/stok');
+                          }}
                         >
                           <Text style={s.secondaryActionTxt}>Lihat Stok Kulkas</Text>
                         </TouchableOpacity>
                       </View>
                     )}
                   </View>
-                </View>
+                </TouchableOpacity>
               ))}
             </View>
           </View>
@@ -272,6 +217,44 @@ export default function NotificationScreen() {
             <TouchableOpacity
               style={s.menuRow}
               onPress={() => {
+                markAllAsRead();
+                setShowMenuModal(false);
+              }}
+            >
+              <View style={s.menuIconWrap}>
+                <Feather name="check-circle" size={18} color="#16a34a" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.menuRowTitle}>Tandai Semua Sudah Dibaca</Text>
+                <Text style={s.menuRowDesc}>
+                  {unreadCount > 0 ? `${unreadCount} notifikasi belum dibaca` : 'Semua notifikasi sudah dibaca'}
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            <View style={s.menuDivider} />
+
+            <TouchableOpacity
+              style={s.menuRow}
+              onPress={() => {
+                clearNotifications();
+                setShowMenuModal(false);
+              }}
+            >
+              <View style={[s.menuIconWrap, { backgroundColor: '#fee2e2' }]}>
+                <Feather name="trash-2" size={18} color="#dc2626" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.menuRowTitle}>Bersihkan Riwayat Notifikasi</Text>
+                <Text style={s.menuRowDesc}>Hapus log aktivitas notifikasi lama</Text>
+              </View>
+            </TouchableOpacity>
+
+            <View style={s.menuDivider} />
+
+            <TouchableOpacity
+              style={s.menuRow}
+              onPress={() => {
                 setShowMenuModal(false);
                 router.push('/setting-notifikasi');
               }}
@@ -285,48 +268,6 @@ export default function NotificationScreen() {
               </View>
               <Feather name="chevron-right" size={18} color="#cbd5e1" />
             </TouchableOpacity>
-
-            <View style={s.menuDivider} />
-
-            <TouchableOpacity style={s.menuRow} onPress={handleCopyToken}>
-              <View style={s.menuIconWrap}>
-                <Feather name="copy" size={18} color="#16a34a" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.menuRowTitle}>
-                  {copiedToken ? 'Token Berhasil Disalin!' : 'Salin Expo Push Token (Week 11)'}
-                </Text>
-                <Text style={s.menuRowDesc} numberOfLines={1}>
-                  {expoPushToken ? expoPushToken : 'Token simulator terdeteksi'}
-                </Text>
-              </View>
-            </TouchableOpacity>
-
-            <View style={s.menuDivider} />
-
-            <Text style={s.menuSectionLabel}>KIRIM NOTIFIKASI UJI (WEEK 11)</Text>
-            <View style={s.testBtnGrid}>
-              <TouchableOpacity
-                style={s.testChip}
-                onPress={() => handleTriggerTest('expiry')}
-              >
-                <Text style={s.testChipTxt}>+ Bahan Kedaluwarsa</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={s.testChip}
-                onPress={() => handleTriggerTest('recipe')}
-              >
-                <Text style={s.testChipTxt}>+ Rekomendasi Resep</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={s.testChip}
-                onPress={() => handleTriggerTest('todo')}
-              >
-                <Text style={s.testChipTxt}>+ Pengingat Belanja</Text>
-              </TouchableOpacity>
-            </View>
           </Pressable>
         </Pressable>
       </Modal>
@@ -543,31 +484,5 @@ const s = StyleSheet.create({
     height: 1,
     backgroundColor: '#f1f5f9',
     marginVertical: 4,
-  },
-  menuSectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#94a3b8',
-    marginTop: 12,
-    marginBottom: 8,
-    letterSpacing: 0.3,
-  },
-  testBtnGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  testChip: {
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  testChipTxt: {
-    fontSize: 12,
-    color: '#064e3b',
-    fontWeight: '600',
   },
 });
