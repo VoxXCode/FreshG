@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   View,
   Text,
@@ -8,22 +8,8 @@ import {
 } from 'react-native';
 import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { ApiError } from '@/types/api-error';
-
-const C = {
-  primary:            '#006c49',
-  onPrimary:          '#ffffff',
-  surface:            '#f8f9ff',
-  surfaceContainer:   '#e5eeff',
-  surfaceLowest:      '#ffffff',
-  onSurface:          '#0b1c30',
-  onSurfaceVariant:   '#3c4a42',
-  outline:            '#6c7a71',
-  error:              '#ba1a1a',
-  errorContainer:     '#ffdad6',
-  onErrorContainer:   '#93000a',
-  tertiary:           '#855300',
-  tertiaryContainer:  '#ffddb8',
-};
+import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
+import { useAppTranslation } from '@/constants/translations';
 
 export function LoadingStateView({
   isRetrying = false,
@@ -32,13 +18,17 @@ export function LoadingStateView({
   isRetrying?: boolean;
   message?: string;
 }) {
+  const { colors } = useAppTheme();
+  const { t } = useAppTranslation();
+  const s = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View style={s.container}>
       <View style={s.loadingWrap}>
-        <ActivityIndicator size="large" color={C.primary} />
-        <Text style={s.stateTitle}>{isRetrying ? 'Mencoba lagi...' : 'Memuat data...'}</Text>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={s.stateTitle}>{isRetrying ? t.common.retrying : t.common.loadingData}</Text>
         <Text style={s.stateSub}>
-          {message || (isRetrying ? 'Mengambil data terbaru dari server...' : 'Mohon tunggu sebentar')}
+          {message || (isRetrying ? t.common.fetchingLatest : t.common.waitMoment)}
         </Text>
       </View>
     </View>
@@ -52,32 +42,36 @@ export function ErrorStateView({
   error: ApiError | Error | null;
   onRetry?: () => void;
 }) {
+  const { colors } = useAppTheme();
+  const { t } = useAppTranslation();
+  const s = useMemo(() => createStyles(colors), [colors]);
+
   const isApiErr = error instanceof ApiError;
   const isOffline = isApiErr && error.type === 'OFFLINE';
   const isTimeout = isApiErr && error.type === 'TIMEOUT';
   const statusCode = isApiErr ? error.statusCode : undefined;
 
-  let title = 'Gagal Mengambil Data';
+  let title = t.common.loadFailedTitle;
   let iconName: 'error' | 'wifi-off' | 'access-time' = 'error';
-  let defaultMsg = 'Terjadi kesalahan pada server. Silakan coba lagi.';
+  let defaultMsg = t.common.loadFailedFallback;
 
   if (isOffline) {
-    title = 'Tidak Ada Koneksi Internet';
+    title = t.common.noInternetTitle;
     iconName = 'wifi-off';
-    defaultMsg = 'Periksa koneksi Anda dan coba lagi.';
+    defaultMsg = t.common.noInternetMsg;
   } else if (isTimeout) {
-    title = 'Waktu Habis (Timeout)';
+    title = t.common.timeoutTitle;
     iconName = 'access-time';
-    defaultMsg = 'Server terlalu lama merespons. Silakan coba lagi.';
+    defaultMsg = t.common.timeoutMsg;
   } else if (statusCode === 404) {
-    title = 'Data Tidak Ditemukan (404)';
-    defaultMsg = 'Data program atau bahan yang dicari tidak tersedia.';
+    title = t.common.notFoundTitle;
+    defaultMsg = t.common.notFoundMsg;
   } else if (statusCode === 401) {
-    title = 'Akses Ditolak (401)';
-    defaultMsg = 'Sesi Anda telah berakhir. Silakan login kembali.';
+    title = t.common.unauthorizedTitle;
+    defaultMsg = t.common.unauthorizedMsg;
   } else if (statusCode && statusCode >= 500) {
-    title = `Terjadi Kesalahan Server (${statusCode})`;
-    defaultMsg = 'Server sedang mengalami gangguan. Silakan coba lagi nanti.';
+    title = `${t.common.serverErrorPrefix} (${statusCode})`;
+    defaultMsg = t.common.serverErrorMsg;
   }
 
   const message = isApiErr ? error.userFriendlyMessage : (error?.message || defaultMsg);
@@ -86,7 +80,7 @@ export function ErrorStateView({
     <View style={s.container}>
       <View style={s.card}>
         <View style={[s.iconBadge, isOffline ? s.iconBadgeOffline : s.iconBadgeError]}>
-          <MaterialIcons name={iconName} size={36} color={C.onPrimary} />
+          <MaterialIcons name={iconName} size={36} color="#ffffff" />
         </View>
 
         <Text style={s.errorTitle}>{title}</Text>
@@ -94,8 +88,8 @@ export function ErrorStateView({
 
         {onRetry && (
           <TouchableOpacity style={s.retryBtn} onPress={onRetry} activeOpacity={0.8}>
-            <MaterialIcons name="refresh" size={20} color={C.onPrimary} />
-            <Text style={s.retryBtnTxt}>Coba Lagi</Text>
+            <MaterialIcons name="refresh" size={20} color="#ffffff" />
+            <Text style={s.retryBtnTxt}>{t.common.tryAgain}</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -104,28 +98,32 @@ export function ErrorStateView({
 }
 
 export function EmptyStateView({
-  title = 'Belum Ada Data',
-  message = 'Belum ada data yang tersedia saat ini.',
+  title,
+  message,
   onRetry,
 }: {
   title?: string;
   message?: string;
   onRetry?: () => void;
 }) {
+  const { colors } = useAppTheme();
+  const { t } = useAppTranslation();
+  const s = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View style={s.container}>
       <View style={s.card}>
         <View style={s.iconBadgeEmpty}>
-          <MaterialCommunityIcons name="inbox-remove-outline" size={36} color={C.outline} />
+          <MaterialCommunityIcons name="inbox-remove-outline" size={36} color={colors.textSecondary} />
         </View>
 
-        <Text style={s.emptyTitle}>{title}</Text>
-        <Text style={s.emptyDesc}>{message}</Text>
+        <Text style={s.emptyTitle}>{title ?? t.common.noDataTitle}</Text>
+        <Text style={s.emptyDesc}>{message ?? t.common.noDataMsg}</Text>
 
         {onRetry && (
           <TouchableOpacity style={s.retryBtnOutline} onPress={onRetry} activeOpacity={0.8}>
-            <MaterialIcons name="refresh" size={18} color={C.primary} />
-            <Text style={s.retryBtnOutlineTxt}>Muat Ulang</Text>
+            <MaterialIcons name="refresh" size={18} color={colors.primary} />
+            <Text style={s.retryBtnOutlineTxt}>{t.common.reload}</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -169,133 +167,135 @@ export function ApiStateView({
   return <>{children}</>;
 }
 
-const s = StyleSheet.create({
-  container: {
-    paddingVertical: 36,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-  },
-  card: {
-    width: '100%',
-    maxWidth: 360,
-    backgroundColor: C.surfaceLowest,
-    borderRadius: 20,
-    paddingVertical: 28,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: C.surfaceContainer,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  loadingWrap: {
-    alignItems: 'center',
-    paddingVertical: 20,
-    gap: 8,
-  },
-  stateTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: C.onSurface,
-    marginTop: 8,
-  },
-  stateSub: {
-    fontSize: 13,
-    color: C.outline,
-    textAlign: 'center',
-  },
-  iconBadge: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  iconBadgeError: {
-    backgroundColor: C.error,
-  },
-  iconBadgeOffline: {
-    backgroundColor: '#7c3aed',
-  },
-  iconBadgeEmpty: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: C.surfaceContainer,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  errorTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: C.onSurface,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  errorDesc: {
-    fontSize: 13,
-    color: C.outline,
-    textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 20,
-  },
-  emptyTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: C.onSurface,
-    textAlign: 'center',
-    marginBottom: 6,
-  },
-  emptyDesc: {
-    fontSize: 13,
-    color: C.outline,
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  retryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: C.error,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 12,
-    width: '100%',
-    shadowColor: C.error,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  retryBtnTxt: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: C.onPrimary,
-  },
-  retryBtnOutline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderColor: C.primary,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 12,
-    backgroundColor: C.surfaceLowest,
-  },
-  retryBtnOutlineTxt: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: C.primary,
-  },
-});
+function createStyles(colors: AppThemeColors) {
+  return StyleSheet.create({
+    container: {
+      paddingVertical: 36,
+      paddingHorizontal: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: '100%',
+    },
+    card: {
+      width: '100%',
+      maxWidth: 360,
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      paddingVertical: 28,
+      paddingHorizontal: 20,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.06,
+      shadowRadius: 6,
+      elevation: 2,
+    },
+    loadingWrap: {
+      alignItems: 'center',
+      paddingVertical: 20,
+      gap: 8,
+    },
+    stateTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      marginTop: 8,
+    },
+    stateSub: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    iconBadge: {
+      width: 68,
+      height: 68,
+      borderRadius: 34,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 16,
+    },
+    iconBadgeError: {
+      backgroundColor: colors.error,
+    },
+    iconBadgeOffline: {
+      backgroundColor: '#7c3aed',
+    },
+    iconBadgeEmpty: {
+      width: 68,
+      height: 68,
+      borderRadius: 34,
+      backgroundColor: colors.surfaceAlt,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 16,
+    },
+    errorTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      textAlign: 'center',
+      marginBottom: 8,
+    },
+    errorDesc: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      lineHeight: 18,
+      marginBottom: 20,
+    },
+    emptyTitle: {
+      fontSize: 17,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      textAlign: 'center',
+      marginBottom: 6,
+    },
+    emptyDesc: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      marginBottom: 16,
+    },
+    retryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: colors.error,
+      paddingVertical: 12,
+      paddingHorizontal: 24,
+      borderRadius: 12,
+      width: '100%',
+      shadowColor: colors.error,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.2,
+      shadowRadius: 4,
+      elevation: 2,
+    },
+    retryBtnTxt: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: '#ffffff',
+    },
+    retryBtnOutline: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      paddingVertical: 10,
+      paddingHorizontal: 20,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+    },
+    retryBtnOutlineTxt: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+  });
+}
 

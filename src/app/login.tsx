@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -10,11 +10,16 @@ import {
   Platform,
   ScrollView,
   StatusBar,
+  Modal,
+  Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { MaterialIcons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
+import { useFocusEffect, useRouter } from 'expo-router';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { useAuth } from '@/hooks/use-auth';
+import { useAppTranslation } from '@/constants/translations';
+import { securityStorage } from '@/utils/security-storage';
 
 const C = {
   primary:            '#006c49',
@@ -38,7 +43,11 @@ const C = {
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { login } = useAuth();
+  const {
+    login,
+    loginWithQuickAccess,
+  } = useAuth();
+  const { t } = useAppTranslation();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -46,9 +55,52 @@ export default function LoginScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleQuickFillDemo = () => {
-    setEmail('sari.rahmawati@email.com');
-    setPassword('password123');
+  const [biometricEnabled, setBiometricEnabled] = useState(false);
+  const [hasBiometricHardware, setHasBiometricHardware] = useState(false);
+  const [storedPin, setStoredPin] = useState('123456');
+
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [isVerifyingPin, setIsVerifyingPin] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      let isMounted = true;
+
+      const loadSecurityConfig = async () => {
+        const secState = await securityStorage.load();
+        if (!isMounted) return;
+        setBiometricEnabled(secState.settings.biometricOrPinEnabled);
+        setStoredPin(secState.securityPin || '123456');
+
+        if (Platform.OS !== 'web') {
+          try {
+            const [hasHw, enrolled] = await Promise.all([
+              LocalAuthentication.hasHardwareAsync(),
+              LocalAuthentication.isEnrolledAsync(),
+            ]);
+            if (isMounted) {
+              setHasBiometricHardware(hasHw && enrolled);
+            }
+          } catch {
+            if (isMounted) setHasBiometricHardware(false);
+          }
+        }
+      };
+
+      void loadSecurityConfig();
+
+      return () => {
+        isMounted = false;
+      };
+    }, [])
+  );
+
+  const handleQuickFillDemo = async () => {
+    const secState = await securityStorage.load();
+    setEmail(secState.quickLoginEmail || 'sari.rahmawati@email.com');
+    setPassword(secState.mockPassword || 'password123');
     setErrorMessage(null);
   };
 
@@ -72,9 +124,60 @@ export default function LoginScreen() {
     }
   };
 
+  const handlePressQuickLogin = async () => {
+    setErrorMessage(null);
+
+    if (Platform.OS !== 'web' && hasBiometricHardware) {
+      try {
+        const authResult = await LocalAuthentication.authenticateAsync({
+          promptMessage: t.security.biometricPromptMsg,
+          fallbackLabel: t.security.biometricFallbackLabel,
+          disableDeviceFallback: false,
+        });
+
+        if (authResult.success) {
+          setIsLoading(true);
+          const loginRes = await loginWithQuickAccess();
+          setIsLoading(false);
+          if (loginRes.success) {
+            router.replace('/');
+          } else {
+            setErrorMessage(loginRes.error ?? t.common.loadFailedFallback);
+          }
+          return;
+        }
+      } catch {
+        // Fall through to 6-digit PIN modal
+      }
+    }
+
+    setPinInput('');
+    setPinError(null);
+    setShowPinModal(true);
+  };
+
+  const handleVerifyPinLogin = async () => {
+    if (pinInput.trim() !== storedPin) {
+      setPinError(t.security.quickLoginPinInvalid);
+      return;
+    }
+
+    setIsVerifyingPin(true);
+    setPinError(null);
+    const loginRes = await loginWithQuickAccess();
+    setIsVerifyingPin(false);
+
+    if (loginRes.success) {
+      setShowPinModal(false);
+      router.replace('/');
+    } else {
+      setPinError(loginRes.error ?? t.common.loadFailedFallback);
+    }
+  };
+
   return (
     <SafeAreaView style={s.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
+      <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={s.keyboardView}
@@ -157,7 +260,7 @@ export default function LoginScreen() {
 
             <TouchableOpacity
               style={s.demoBtn}
-              onPress={handleQuickFillDemo}
+              onPress={() => void handleQuickFillDemo()}
               activeOpacity={0.7}
               disabled={isLoading}
             >
@@ -167,7 +270,7 @@ export default function LoginScreen() {
 
             <TouchableOpacity
               style={[s.loginBtn, isLoading && s.loginBtnDisabled]}
-              onPress={handleLogin}
+              onPress={() => void handleLogin()}
               activeOpacity={0.8}
               disabled={isLoading}
             >
@@ -183,6 +286,18 @@ export default function LoginScreen() {
                 </View>
               )}
             </TouchableOpacity>
+
+            {biometricEnabled && (
+              <TouchableOpacity
+                style={s.biometricBtn}
+                onPress={() => void handlePressQuickLogin()}
+                activeOpacity={0.75}
+                disabled={isLoading}
+              >
+                <MaterialCommunityIcons name="fingerprint" size={20} color={C.primary} />
+                <Text style={s.biometricBtnText}>{t.security.quickLoginBtn}</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <View style={s.securityBadge}>
@@ -193,6 +308,90 @@ export default function LoginScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={showPinModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isVerifyingPin) setShowPinModal(false);
+        }}
+      >
+        <Pressable
+          style={s.modalBackdrop}
+          onPress={() => {
+            if (!isVerifyingPin) setShowPinModal(false);
+          }}
+        >
+          <Pressable style={s.modalCard} onPress={(e) => e.stopPropagation()}>
+            <View style={s.modalHeader}>
+              <View style={s.modalTitleRow}>
+                <MaterialCommunityIcons name="fingerprint" size={22} color={C.primary} />
+                <Text style={s.modalTitle}>{t.security.quickLoginPinTitle}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  if (!isVerifyingPin) setShowPinModal(false);
+                }}
+                disabled={isVerifyingPin}
+              >
+                <Feather name="x" size={20} color={C.outline} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={s.modalDesc}>{t.security.quickLoginPinDesc}</Text>
+
+            <View style={s.inputGroup}>
+              <Text style={s.inputLabel}>{t.security.pinInputLabel}</Text>
+              <View style={s.inputContainer}>
+                <Feather name="hash" size={18} color={C.outline} style={s.inputIcon} />
+                <TextInput
+                  style={s.textInput}
+                  value={pinInput}
+                  onChangeText={(val) => {
+                    setPinInput(val.replace(/[^0-9]/g, '').slice(0, 6));
+                    setPinError(null);
+                  }}
+                  placeholder={t.security.pinInputPlaceholder}
+                  placeholderTextColor={C.outlineVariant}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  secureTextEntry
+                  autoFocus
+                />
+              </View>
+            </View>
+
+            {pinError && (
+              <View style={s.errorBanner}>
+                <MaterialIcons name="error-outline" size={18} color={C.error} />
+                <Text style={s.errorBannerText}>{pinError}</Text>
+              </View>
+            )}
+
+            <View style={s.modalActions}>
+              <TouchableOpacity
+                style={s.modalCancelBtn}
+                onPress={() => setShowPinModal(false)}
+                disabled={isVerifyingPin}
+              >
+                <Text style={s.modalCancelText}>{t.common.cancel}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.modalConfirmBtn, isVerifyingPin && { opacity: 0.7 }]}
+                onPress={() => void handleVerifyPinLogin()}
+                disabled={isVerifyingPin}
+              >
+                {isVerifyingPin ? (
+                  <ActivityIndicator size="small" color={C.onPrimary} />
+                ) : (
+                  <Text style={s.modalConfirmText}>{t.security.otpVerifyBtn}</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -393,6 +592,93 @@ const s = StyleSheet.create({
     fontWeight: '600',
     color: C.onSecondaryContainer,
     textAlign: 'center',
+  },
+  biometricBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1.2,
+    borderColor: C.primary,
+    backgroundColor: C.surfaceLowest,
+  },
+  biometricBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: C.primary,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: C.surfaceLowest,
+    borderRadius: 22,
+    padding: 20,
+    gap: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: C.onSurface,
+  },
+  modalDesc: {
+    fontSize: 13,
+    color: C.onSurfaceVariant,
+    lineHeight: 19,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 2,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: C.surfaceContainerLow,
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: C.onSurfaceVariant,
+  },
+  modalConfirmBtn: {
+    flex: 1.3,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: C.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalConfirmText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: C.onPrimary,
   },
 });
 

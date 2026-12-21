@@ -57,6 +57,12 @@
           "icon": "./assets/images/icon.png",
           "color": "#006c49"
         }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "FreshG membutuhkan izin Face ID untuk login cepat yang aman."
+        }
       ]
     ],
     "experiments": {

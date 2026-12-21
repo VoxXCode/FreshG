@@ -30,32 +30,13 @@ import { BottomTabInset } from '@/constants/theme';
 import { useAuth } from '@/hooks/use-auth';
 import { usePreferences } from '@/context/preferences-context';
 import { useNotificationCenter } from '@/context/notification-context';
+import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
+import { useAppTranslation } from '@/constants/translations';
 import { useIngredients } from '@/hooks/use-ingredients';
 import { ApiStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-
-const C = {
-  primary:          '#16a34a',
-  primaryDark:      '#064e3b',
-  primaryLight:     '#dcfce7',
-  background:       '#f8fafc',
-  surface:          '#ffffff',
-  textPrimary:      '#0f172a',
-  textSecondary:    '#64748b',
-  textMuted:        '#94a3b8',
-  border:           '#e2e8f0',
-  borderLight:      '#f1f5f9',
-  accentYellow:     '#eab308',
-  accentRed:        '#ef4444',
-  tagYellowBg:      '#fef9c3',
-  tagYellowText:    '#854d0e',
-  tagGreenBg:       '#f0fdf4',
-  tagGreenText:     '#15803d',
-  tagRedBg:         '#fee2e2',
-  tagRedText:       '#991b1b',
-};
 
 interface RecipeTip {
   id: string;
@@ -70,87 +51,6 @@ interface RecipeTip {
   imageUrl: string;
   matchBadge: string;
 }
-
-const DEFAULT_RECIPE_TIPS: RecipeTip[] = [
-  {
-    id: 'tip-1',
-    name: 'Sup Bayam Jagung Telur',
-    category: 'Sayuran',
-    rating: 4.95,
-    reviewsCount: 280,
-    cookTime: '15 Mnt',
-    savingLabel: 'Hemat Rp 45rb',
-    usedIngredients: 'Bayam, Jagung, Telur',
-    tipMessage: 'Sisa bayam hijau sebelum layu menjadi sup hangat bernutrisi tanpa sisa.',
-    imageUrl: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500&q=80',
-    matchBadge: 'Sisa Kulkas',
-  },
-  {
-    id: 'tip-2',
-    name: 'Tumis Ayam Paprika Cepat',
-    category: 'Daging & Olahan',
-    rating: 4.90,
-    reviewsCount: 154,
-    cookTime: '20 Mnt',
-    savingLabel: 'Hemat Rp 30rb',
-    usedIngredients: 'Daging Ayam, Bawang',
-    tipMessage: 'Gunakan stok dada ayam beku freezer sebelum batas 1 bulan, tetap juicy dan gurih.',
-    imageUrl: 'https://images.unsplash.com/photo-1604503468506-a8da13d82791?w=500&q=80',
-    matchBadge: 'Dari Freezer',
-  },
-  {
-    id: 'tip-3',
-    name: 'Smoothie Bayam Buah Segar',
-    category: 'Buah-buahan',
-    rating: 4.88,
-    reviewsCount: 210,
-    cookTime: '5 Mnt',
-    savingLabel: 'Hemat Rp 25rb',
-    usedIngredients: 'Sisa Bayam, Pisang/Apel',
-    tipMessage: 'Solusi kilat blender sisa daun bayam dan buah manis alami tanpa gula tambahan.',
-    imageUrl: 'https://images.unsplash.com/photo-1556881286-fc6915169721?w=500&q=80',
-    matchBadge: 'Kilat 5 Mnt',
-  },
-  {
-    id: 'tip-4',
-    name: 'Omelet Sayur Kulkas Kilat',
-    category: 'Susu & Telur',
-    rating: 4.85,
-    reviewsCount: 340,
-    cookTime: '10 Mnt',
-    savingLabel: 'Hemat Rp 20rb',
-    usedIngredients: 'Telur, Wortel, Bawang',
-    tipMessage: 'Cincang sayuran sisa di chiller kulkas lalu kocok bersama telur ayam.',
-    imageUrl: 'https://images.unsplash.com/photo-1510693206972-df098062cb71?w=500&q=80',
-    matchBadge: 'Praktis',
-  },
-  {
-    id: 'tip-5',
-    name: 'Nasi Goreng Sayuran Chiller',
-    category: 'Bumbu Dapur',
-    rating: 4.92,
-    reviewsCount: 512,
-    cookTime: '15 Mnt',
-    savingLabel: 'Hemat Rp 35rb',
-    usedIngredients: 'Nasi Kemarin, Bumbu Dapur',
-    tipMessage: 'Habiskan sisa nasi dan aneka bumbu dapur aromatik menjadi nasi goreng istimewa.',
-    imageUrl: 'https://images.unsplash.com/photo-1603133872878-684f208fb84b?w=500&q=80',
-    matchBadge: 'Nol Sisa',
-  },
-  {
-    id: 'tip-6',
-    name: 'Salad Sayur Saus Wijen',
-    category: 'Sayuran',
-    rating: 4.80,
-    reviewsCount: 180,
-    cookTime: '8 Mnt',
-    savingLabel: 'Hemat Rp 18rb',
-    usedIngredients: 'Selada, Wortel, Tomat',
-    tipMessage: 'Iris renyah sisa sayuran segar dengan dressing wijen sangrai untuk camilan sehat.',
-    imageUrl: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=500&q=80',
-    matchBadge: 'Segar Alami',
-  },
-];
 
 function getDeterministicMeta(id: string, name: string) {
   let hash = 0;
@@ -171,7 +71,7 @@ function getDeterministicMeta(id: string, name: string) {
 
 interface CategoryItem {
   id: string;
-  name: string;
+  labelKey: 'seeAll' | 'dairy' | 'meat' | 'pantry' | 'veggies' | 'fruits';
   categoryFilter?: Category;
   bgColor: string;
   iconName: string;
@@ -182,7 +82,7 @@ interface CategoryItem {
 const CIRCULAR_CATEGORIES: CategoryItem[] = [
   {
     id: 'see_all',
-    name: 'See All',
+    labelKey: 'seeAll',
     bgColor: '#dcfce7',
     iconName: 'grid-view',
     iconColor: '#16a34a',
@@ -190,7 +90,7 @@ const CIRCULAR_CATEGORIES: CategoryItem[] = [
   },
   {
     id: 'dairy',
-    name: 'Dairy',
+    labelKey: 'dairy',
     categoryFilter: 'Susu & Telur',
     bgColor: '#e0f2fe',
     iconName: 'cup-water',
@@ -199,7 +99,7 @@ const CIRCULAR_CATEGORIES: CategoryItem[] = [
   },
   {
     id: 'meat',
-    name: 'Meat',
+    labelKey: 'meat',
     categoryFilter: 'Daging & Olahan',
     bgColor: '#ffe4e6',
     iconName: 'food-steak',
@@ -208,7 +108,7 @@ const CIRCULAR_CATEGORIES: CategoryItem[] = [
   },
   {
     id: 'pantry',
-    name: 'Pantry',
+    labelKey: 'pantry',
     categoryFilter: 'Bumbu Dapur',
     bgColor: '#fef3c7',
     iconName: 'shopping-bag',
@@ -217,7 +117,7 @@ const CIRCULAR_CATEGORIES: CategoryItem[] = [
   },
   {
     id: 'veggies',
-    name: 'Sayuran',
+    labelKey: 'veggies',
     categoryFilter: 'Sayuran',
     bgColor: '#d1fae5',
     iconName: 'sprout',
@@ -226,7 +126,7 @@ const CIRCULAR_CATEGORIES: CategoryItem[] = [
   },
   {
     id: 'fruits',
-    name: 'Buah',
+    labelKey: 'fruits',
     categoryFilter: 'Buah-buahan',
     bgColor: '#fce7f3',
     iconName: 'fruit-grapes',
@@ -235,14 +135,22 @@ const CIRCULAR_CATEGORIES: CategoryItem[] = [
   },
 ];
 
+type HomeStyles = ReturnType<typeof createStyles>;
+
 const CategoryCircleItem = React.memo(function CategoryCircleItem({
   cat,
+  label,
   isActive,
   onSelect,
+  s,
+  colors,
 }: {
   cat: CategoryItem;
+  label: string;
   isActive: boolean;
   onSelect: (id: string) => void;
+  s: HomeStyles;
+  colors: AppThemeColors;
 }) {
   return (
     <TouchableOpacity
@@ -274,10 +182,10 @@ const CategoryCircleItem = React.memo(function CategoryCircleItem({
       <Text
         style={[
           s.categoryLabel,
-          isActive && { color: C.primary, fontWeight: '700' },
+          isActive && { color: colors.primary, fontWeight: '700' },
         ]}
       >
-        {cat.name}
+        {label}
       </Text>
     </TouchableOpacity>
   );
@@ -288,11 +196,15 @@ const RecipeTipCard = React.memo(function RecipeTipCard({
   isFav,
   onOpen,
   onToggleFavorite,
+  s,
+  colors,
 }: {
   tip: RecipeTip;
   isFav: boolean;
   onOpen: (tip: RecipeTip) => void;
   onToggleFavorite: (id: string) => void;
+  s: HomeStyles;
+  colors: AppThemeColors;
 }) {
   return (
     <TouchableOpacity
@@ -317,20 +229,20 @@ const RecipeTipCard = React.memo(function RecipeTipCard({
           <Ionicons
             name={isFav ? 'heart' : 'heart-outline'}
             size={15}
-            color={isFav ? C.accentRed : '#64748b'}
+            color={isFav ? colors.accentRed : colors.textSecondary}
           />
         </TouchableOpacity>
       </View>
 
       <View style={s.tagsRow}>
         <View style={s.ratingBadge}>
-          <Ionicons name="star" size={10} color="#ca8a04" />
+          <Ionicons name="star" size={10} color={colors.accentYellow} />
           <Text style={s.ratingText}>
             {tip.rating} ({tip.reviewsCount})
           </Text>
         </View>
         <View style={s.timeBadge}>
-          <Ionicons name="time-outline" size={10} color={C.primary} />
+          <Ionicons name="time-outline" size={10} color={colors.primary} />
           <Text style={s.timeText}>{tip.cookTime}</Text>
         </View>
       </View>
@@ -344,7 +256,7 @@ const RecipeTipCard = React.memo(function RecipeTipCard({
           {tip.savingLabel}
         </Text>
         <View style={s.btnAction}>
-          <MaterialCommunityIcons name="silverware-fork-knife" size={14} color={C.primary} />
+          <MaterialCommunityIcons name="silverware-fork-knife" size={14} color={colors.primary} />
         </View>
       </View>
     </TouchableOpacity>
@@ -354,6 +266,9 @@ const RecipeTipCard = React.memo(function RecipeTipCard({
 export default function HomeScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { colors } = useAppTheme();
+  const { t } = useAppTranslation();
+  const s = useMemo(() => createStyles(colors), [colors]);
   const {
     preferences: { favoriteTipIds: favorites },
     toggleFavoriteTip: toggleFavorite,
@@ -368,7 +283,7 @@ export default function HomeScreen() {
   }, [data, syncIngredientAlerts]);
 
   const profileAvatarUrl = user?.avatarUrl || DEFAULT_AVATAR_URL;
-  const profileName = user?.name || 'Pengguna';
+  const profileName = user?.name || t.home.defaultUser;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('see_all');
@@ -382,25 +297,24 @@ export default function HomeScreen() {
         const meta = getDeterministicMeta(i.id, i.name);
         return {
           id: `ing-${i.id}`,
-          name: `Kreasi ${i.name}`,
+          name: `${t.home.tipCreatePrefix} ${i.name}`,
           category: i.category,
           rating: 4.9,
           reviewsCount: meta.reviewsCount,
-          cookTime: meta.cookTime,
-          savingLabel: meta.savingLabel,
+          cookTime: meta.cookTime.replace('Mnt', t.home.minSuffix),
+          savingLabel: meta.savingLabel.replace('Hemat', t.home.savePrefix),
           usedIngredients: `${i.name} (${i.storageLocation})`,
-          tipMessage: `Bahan ${i.name} tersisa ${daysLeft <= 0 ? 'hari ini' : `${daysLeft} hari lagi`}. Masak segera agar tidak terbuang sia-sia.`,
+          tipMessage: `${t.home.tipMsgPrefix} ${i.name} ${daysLeft <= 0 ? t.home.tipLeftToday : `${daysLeft} ${t.home.tipDaysLeftSuffix}`}. ${t.home.tipMsgSuffix}`,
           imageUrl: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=500&q=80',
-          matchBadge: daysLeft <= 2 ? 'Segera Masak' : 'Stok Kulkas',
+          matchBadge: daysLeft <= 2 ? t.home.tipCookSoon : t.home.tipFridgeStock,
         };
       });
-  }, [data]);
+  }, [data, t]);
 
   const allTips = useMemo<RecipeTip[]>(() => {
-    const combined = [...DEFAULT_RECIPE_TIPS, ...apiRecipeTips];
     const map = new Map<string, RecipeTip>();
-    for (const t of combined) {
-      map.set(t.name.toLowerCase(), t);
+    for (const item of apiRecipeTips) {
+      map.set(item.name.toLowerCase(), item);
     }
     return Array.from(map.values());
   }, [apiRecipeTips]);
@@ -433,16 +347,16 @@ export default function HomeScreen() {
   const handleOpenRecipeTip = useCallback((tip: RecipeTip) => {
     Alert.alert(
       tip.name,
-      `💡 Tips Pengolahan Bahan Sisa:\n${tip.tipMessage}\n\n🥗 Bahan yang Dimanfaatkan:\n${tip.usedIngredients}\n\n⏱ Estimasi Memasak: ${tip.cookTime}\n💰 Potensi Hemat: ${tip.savingLabel}`,
+      `💡 ${t.home.alertTipHeader}\n${tip.tipMessage}\n\n🥗 ${t.home.alertIngredientsHeader}\n${tip.usedIngredients}\n\n⏱ ${t.home.alertEstCookTime} ${tip.cookTime}\n💰 ${t.home.alertEstSavings} ${tip.savingLabel}`,
       [
-        { text: 'Tutup', style: 'cancel' },
+        { text: t.common.close, style: 'cancel' },
         {
-          text: 'Buka Tips & Resep',
+          text: t.home.openTipsRecipes,
           onPress: () => router.push('/tips'),
         },
       ]
     );
-  }, [router]);
+  }, [router, t]);
 
   const handleSelectCategory = useCallback((id: string) => {
     setSelectedCategory(id);
@@ -468,7 +382,7 @@ export default function HomeScreen() {
 
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
+      <StatusBar barStyle={colors.statusBarStyle} />
 
       <SafeAreaView edges={['top']} style={s.topSafeArea}>
         <View style={s.locationBar}>
@@ -476,23 +390,23 @@ export default function HomeScreen() {
             style={s.locationLeft}
             activeOpacity={0.7}
             onPress={() => router.push('/lokasi')}
-            accessibilityLabel="Pilih Lokasi"
+            accessibilityLabel={t.home.selectLocationA11y}
           >
-            <MaterialIcons name="location-on" size={17} color={C.primary} />
+            <MaterialIcons name="location-on" size={17} color={colors.primary} />
             <Text style={s.locationText} numberOfLines={1}>
-              Add your location first
+              {t.home.addLocationFirst}
             </Text>
-            <Feather name="chevron-right" size={15} color={C.textSecondary} />
+            <Feather name="chevron-right" size={15} color={colors.textSecondary} />
           </TouchableOpacity>
 
           <TouchableOpacity
             style={s.userGreetingPill}
             activeOpacity={0.75}
             onPress={() => router.push('/profile')}
-            accessibilityLabel={`Akun ${profileName}`}
+            accessibilityLabel={`${profileName}`}
           >
             <Text style={s.userGreetingText} numberOfLines={1}>
-              Halo, {profileName}
+              {t.home.greetingPrefix}, {profileName}
             </Text>
           </TouchableOpacity>
         </View>
@@ -502,7 +416,7 @@ export default function HomeScreen() {
             style={s.profileAvatarBtn}
             activeOpacity={0.8}
             onPress={() => router.push('/profile')}
-            accessibilityLabel={`Foto Profil ${profileName}`}
+            accessibilityLabel={`${profileName}`}
           >
             <Image
               source={{ uri: profileAvatarUrl }}
@@ -513,11 +427,11 @@ export default function HomeScreen() {
           </TouchableOpacity>
 
           <View style={s.searchContainer}>
-            <Feather name="search" size={17} color={C.primary} style={s.searchIcon} />
+            <Feather name="search" size={17} color={colors.primary} style={s.searchIcon} />
             <TextInput
               style={s.searchInput}
-              placeholder="Cari ide resep masakan..."
-              placeholderTextColor={C.textMuted}
+              placeholder={t.home.searchPlaceholder}
+              placeholderTextColor={colors.textMuted}
               value={searchQuery}
               onChangeText={setSearchQuery}
               returnKeyType="search"
@@ -528,9 +442,9 @@ export default function HomeScreen() {
             style={s.cartBtn}
             onPress={() => router.push('/notifikasi')}
             activeOpacity={0.8}
-            accessibilityLabel="Pusat Notifikasi"
+            accessibilityLabel={t.home.notificationCenterA11y}
           >
-            <Ionicons name="notifications-outline" size={26} color={C.primary} />
+            <Ionicons name="notifications-outline" size={26} color={colors.primary} />
             {unreadCount > 0 && (
               <View style={s.cartBadge}>
                 <Text style={s.cartBadgeText}>{unreadCount}</Text>
@@ -574,7 +488,7 @@ export default function HomeScreen() {
                   activeOpacity={0.85}
                   onPress={() => router.push('/todo')}
                 >
-                  <Text style={s.bannerBtnText}>GRAB THE DEALS</Text>
+                  <Text style={s.bannerBtnText}>{t.home.bannerDealsBtn}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -598,7 +512,7 @@ export default function HomeScreen() {
                   activeOpacity={0.85}
                   onPress={() => setSelectedCategory('fruits')}
                 >
-                  <Text style={[s.bannerBtnText, { color: '#881337' }]}>EXPLORE</Text>
+                  <Text style={[s.bannerBtnText, { color: '#881337' }]}>{t.home.bannerExploreBtn}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -615,8 +529,11 @@ export default function HomeScreen() {
               <CategoryCircleItem
                 key={cat.id}
                 cat={cat}
+                label={t.home.categories[cat.labelKey]}
                 isActive={selectedCategory === cat.id}
                 onSelect={handleSelectCategory}
+                s={s}
+                colors={colors}
               />
             ))}
           </ScrollView>
@@ -625,15 +542,15 @@ export default function HomeScreen() {
         <View style={s.gridSection}>
           <View style={s.gridHeader}>
             <View>
-              <Text style={s.gridTitle}>Top Picks for You</Text>
-              <Text style={s.gridSubtitle}>Ide resep lezat dari sisa bahan kulkas</Text>
+              <Text style={s.gridTitle}>{t.home.topPicksTitle}</Text>
+              <Text style={s.gridSubtitle}>{t.home.topPicksSubtitle}</Text>
             </View>
             {selectedCategory !== 'see_all' && (
               <TouchableOpacity
                 onPress={() => setSelectedCategory('see_all')}
                 activeOpacity={0.7}
               >
-                <Text style={s.resetFilterText}>Lihat Semua</Text>
+                <Text style={s.resetFilterText}>{t.home.showAll}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -643,11 +560,11 @@ export default function HomeScreen() {
             isRetrying={isRetrying}
             error={error}
             isEmpty={!loading && !error && filteredTips.length === 0}
-            emptyTitle={searchQuery ? 'Resep Tidak Ditemukan' : 'Belum Ada Ide Resep'}
+            emptyTitle={searchQuery ? t.home.recipeNotFound : t.home.noRecipeIdeas}
             emptyMessage={
               searchQuery
-                ? 'Coba gunakan kata kunci bahan sisa yang lain.'
-                : 'Tips olah bahan sisa kulkas akan ditampilkan di sini.'
+                ? t.home.tryAnotherKeyword
+                : t.home.recipeEmptyMsg
             }
             onRetry={refetch}
           >
@@ -661,6 +578,8 @@ export default function HomeScreen() {
                       isFav={!!favorites[tip.id]}
                       onOpen={handleOpenRecipeTip}
                       onToggleFavorite={handleToggleFavorite}
+                      s={s}
+                      colors={colors}
                     />
                   ))}
                   {pair.length === 1 && <View style={[s.productCard, { opacity: 0 }]} />}
@@ -674,393 +593,395 @@ export default function HomeScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: C.background,
-  },
-  topSafeArea: {
-    backgroundColor: C.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: C.borderLight,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 2,
-    paddingTop: Platform.OS === 'android' ? 14 : 10,
-    paddingBottom: 12,
-  },
+function createStyles(C: AppThemeColors) {
+  return StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: C.background,
+    },
+    topSafeArea: {
+      backgroundColor: C.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: C.borderLight,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.04,
+      shadowRadius: 3,
+      elevation: 2,
+      paddingTop: Platform.OS === 'android' ? 14 : 10,
+      paddingBottom: 12,
+    },
 
-  locationBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 8,
-  },
-  locationLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 1,
-  },
-  locationText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: C.textPrimary,
-  },
-  userGreetingPill: {
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 99,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    maxWidth: '45%',
-  },
-  userGreetingText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: C.primaryDark,
-  },
+    locationBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      paddingHorizontal: 16,
+      paddingTop: 8,
+      paddingBottom: 8,
+    },
+    locationLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 1,
+    },
+    locationText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: C.textPrimary,
+    },
+    userGreetingPill: {
+      backgroundColor: C.primarySoftBg,
+      borderWidth: 1,
+      borderColor: C.primarySoftBorder,
+      borderRadius: 99,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      maxWidth: '45%',
+    },
+    userGreetingText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: C.textBrand,
+    },
 
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    gap: 8,
-    marginTop: 2,
-  },
-  profileAvatarBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    borderWidth: 1.5,
-    borderColor: '#bbf7d0',
-    backgroundColor: '#f0fdf4',
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileAvatarImg: {
-    width: '100%',
-    height: '100%',
-  },
-  searchContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 42,
-    backgroundColor: '#ffffff',
-    borderWidth: 1.2,
-    borderColor: '#e2e8f0',
-    borderRadius: 21,
-    paddingHorizontal: 12,
-  },
-  searchIcon: {
-    marginRight: 6,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    color: C.textPrimary,
-    paddingVertical: 0,
-  },
-  cameraBtn: {
-    padding: 4,
-  },
-  cartBtn: {
-    width: 42,
-    height: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  cartBadge: {
-    position: 'absolute',
-    top: 1,
-    right: 2,
-    minWidth: 17,
-    height: 17,
-    borderRadius: 9,
-    backgroundColor: C.accentRed,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 3,
-    borderWidth: 1.5,
-    borderColor: '#ffffff',
-  },
-  cartBadgeText: {
-    color: '#ffffff',
-    fontSize: 9,
-    fontWeight: '800',
-  },
+    searchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 16,
+      gap: 8,
+      marginTop: 2,
+    },
+    profileAvatarBtn: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      borderWidth: 1.5,
+      borderColor: C.primarySoftBorder,
+      backgroundColor: C.primarySoftBg,
+      overflow: 'hidden',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    profileAvatarImg: {
+      width: '100%',
+      height: '100%',
+    },
+    searchContainer: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      height: 42,
+      backgroundColor: C.surface,
+      borderWidth: 1.2,
+      borderColor: C.border,
+      borderRadius: 21,
+      paddingHorizontal: 12,
+    },
+    searchIcon: {
+      marginRight: 6,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 13,
+      color: C.textPrimary,
+      paddingVertical: 0,
+    },
+    cameraBtn: {
+      padding: 4,
+    },
+    cartBtn: {
+      width: 42,
+      height: 42,
+      alignItems: 'center',
+      justifyContent: 'center',
+      position: 'relative',
+    },
+    cartBadge: {
+      position: 'absolute',
+      top: 1,
+      right: 2,
+      minWidth: 17,
+      height: 17,
+      borderRadius: 9,
+      backgroundColor: C.accentRed,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 3,
+      borderWidth: 1.5,
+      borderColor: C.surface,
+    },
+    cartBadgeText: {
+      color: '#ffffff',
+      fontSize: 9,
+      fontWeight: '800',
+    },
 
-  scroll: {
-    flex: 1,
-    backgroundColor: C.background,
-  },
-  scrollContent: {
-    paddingTop: 14,
-  },
+    scroll: {
+      flex: 1,
+      backgroundColor: C.background,
+    },
+    scrollContent: {
+      paddingTop: 14,
+    },
 
-  bannerSection: {
-    marginBottom: 20,
-  },
-  bannerScroll: {
-    paddingHorizontal: 16,
-    gap: 14,
-  },
-  bannerCard: {
-    width: SCREEN_WIDTH > 420 ? 340 : SCREEN_WIDTH * 0.85,
-    height: 155,
-    borderRadius: 22,
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: '#064e3b',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  bannerRightImage: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: '56%',
-  },
-  bannerLeftBase: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: '52%',
-    backgroundColor: '#064e3b',
-  },
-  bannerContent: {
-    width: '68%',
-    height: '100%',
-    paddingLeft: 18,
-    paddingVertical: 14,
-    justifyContent: 'center',
-    zIndex: 2,
-  },
-  bannerTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: '#ffffff',
-    lineHeight: 24,
-    letterSpacing: -0.3,
-  },
-  bannerSubtitle: {
-    fontSize: 11,
-    color: '#d1fae5',
-    marginTop: 4,
-    marginBottom: 12,
-    lineHeight: 16,
-    maxWidth: '90%',
-  },
-  bannerBtn: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  bannerBtnText: {
-    color: '#064e3b',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
+    bannerSection: {
+      marginBottom: 20,
+    },
+    bannerScroll: {
+      paddingHorizontal: 16,
+      gap: 14,
+    },
+    bannerCard: {
+      width: SCREEN_WIDTH > 420 ? 340 : SCREEN_WIDTH * 0.85,
+      height: 155,
+      borderRadius: 22,
+      overflow: 'hidden',
+      position: 'relative',
+      backgroundColor: '#064e3b',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.1,
+      shadowRadius: 8,
+      elevation: 3,
+    },
+    bannerRightImage: {
+      position: 'absolute',
+      right: 0,
+      top: 0,
+      bottom: 0,
+      width: '56%',
+    },
+    bannerLeftBase: {
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      bottom: 0,
+      width: '52%',
+      backgroundColor: '#064e3b',
+    },
+    bannerContent: {
+      width: '68%',
+      height: '100%',
+      paddingLeft: 18,
+      paddingVertical: 14,
+      justifyContent: 'center',
+      zIndex: 2,
+    },
+    bannerTitle: {
+      fontSize: 19,
+      fontWeight: '800',
+      color: '#ffffff',
+      lineHeight: 24,
+      letterSpacing: -0.3,
+    },
+    bannerSubtitle: {
+      fontSize: 11,
+      color: '#d1fae5',
+      marginTop: 4,
+      marginBottom: 12,
+      lineHeight: 16,
+      maxWidth: '90%',
+    },
+    bannerBtn: {
+      alignSelf: 'flex-start',
+      backgroundColor: '#ffffff',
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: 20,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.12,
+      shadowRadius: 3,
+      elevation: 2,
+    },
+    bannerBtnText: {
+      color: '#064e3b',
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.4,
+    },
 
-  categoriesSection: {
-    marginBottom: 20,
-  },
-  categoriesScroll: {
-    paddingHorizontal: 16,
-    gap: 16,
-  },
-  categoryItem: {
-    alignItems: 'center',
-    gap: 6,
-  },
-  categoryCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: 'transparent',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  categoryCircleSeeAll: {
-    borderColor: '#16a34a',
-    borderWidth: 1.8,
-  },
-  categoryCircleActive: {
-    borderColor: C.primary,
-    borderWidth: 2,
-  },
-  categoryLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: C.textSecondary,
-  },
+    categoriesSection: {
+      marginBottom: 20,
+    },
+    categoriesScroll: {
+      paddingHorizontal: 16,
+      gap: 16,
+    },
+    categoryItem: {
+      alignItems: 'center',
+      gap: 6,
+    },
+    categoryCircle: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1.5,
+      borderColor: 'transparent',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.04,
+      shadowRadius: 4,
+      elevation: 1,
+    },
+    categoryCircleSeeAll: {
+      borderColor: C.primary,
+      borderWidth: 1.8,
+    },
+    categoryCircleActive: {
+      borderColor: C.primary,
+      borderWidth: 2,
+    },
+    categoryLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: C.textSecondary,
+    },
 
-  gridSection: {
-    paddingHorizontal: 16,
-  },
-  gridHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  gridTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: C.textPrimary,
-    letterSpacing: -0.3,
-  },
-  gridSubtitle: {
-    fontSize: 11,
-    color: C.textSecondary,
-    marginTop: 2,
-  },
-  resetFilterText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: C.primary,
-  },
-  gridContainer: {
-    width: '100%',
-  },
-  cardRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 12,
-  },
-  productCard: {
-    flex: 1,
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  cardImageWrap: {
-    width: '100%',
-    height: 118,
-    borderRadius: 13,
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: '#f8fafc',
-  },
-  cardImage: {
-    width: '100%',
-    height: '100%',
-  },
-  favButton: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  tagsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 8,
-    marginBottom: 4,
-    flexWrap: 'wrap',
-  },
-  ratingBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: C.tagYellowBg,
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 6,
-    gap: 2,
-  },
-  ratingText: {
-    fontSize: 9,
-    fontWeight: '700',
-    color: C.tagYellowText,
-  },
-  timeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: C.tagGreenBg,
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 6,
-    gap: 2,
-  },
-  timeText: {
-    fontSize: 9,
-    fontWeight: '600',
-    color: C.tagGreenText,
-  },
-  productName: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: C.textPrimary,
-    marginTop: 2,
-    lineHeight: 18,
-  },
-  cardFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 8,
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: '#f8fafc',
-  },
-  savingText: {
-    fontSize: 11,
-    color: C.textPrimary,
-    fontWeight: '800',
-    flex: 1,
-  },
-  btnAction: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    backgroundColor: '#f0fdf4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
+    gridSection: {
+      paddingHorizontal: 16,
+    },
+    gridHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 12,
+    },
+    gridTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: C.textPrimary,
+      letterSpacing: -0.3,
+    },
+    gridSubtitle: {
+      fontSize: 11,
+      color: C.textSecondary,
+      marginTop: 2,
+    },
+    resetFilterText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: C.primary,
+    },
+    gridContainer: {
+      width: '100%',
+    },
+    cardRow: {
+      flexDirection: 'row',
+      gap: 12,
+      marginBottom: 12,
+    },
+    productCard: {
+      flex: 1,
+      backgroundColor: C.surface,
+      borderRadius: 18,
+      padding: 10,
+      borderWidth: 1,
+      borderColor: C.borderLight,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.05,
+      shadowRadius: 6,
+      elevation: 2,
+    },
+    cardImageWrap: {
+      width: '100%',
+      height: 118,
+      borderRadius: 13,
+      overflow: 'hidden',
+      position: 'relative',
+      backgroundColor: C.surfaceMuted,
+    },
+    cardImage: {
+      width: '100%',
+      height: '100%',
+    },
+    favButton: {
+      position: 'absolute',
+      top: 6,
+      right: 6,
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: C.mode === 'dark' ? 'rgba(17, 24, 39, 0.9)' : 'rgba(255, 255, 255, 0.92)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.1,
+      shadowRadius: 2,
+      elevation: 2,
+    },
+    tagsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      marginTop: 8,
+      marginBottom: 4,
+      flexWrap: 'wrap',
+    },
+    ratingBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.tagYellowBg,
+      paddingHorizontal: 5,
+      paddingVertical: 2,
+      borderRadius: 6,
+      gap: 2,
+    },
+    ratingText: {
+      fontSize: 9,
+      fontWeight: '700',
+      color: C.tagYellowText,
+    },
+    timeBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.tagGreenBg,
+      paddingHorizontal: 5,
+      paddingVertical: 2,
+      borderRadius: 6,
+      gap: 2,
+    },
+    timeText: {
+      fontSize: 9,
+      fontWeight: '600',
+      color: C.tagGreenText,
+    },
+    productName: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: C.textPrimary,
+      marginTop: 2,
+      lineHeight: 18,
+    },
+    cardFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: 8,
+      paddingTop: 6,
+      borderTopWidth: 1,
+      borderTopColor: C.borderLight,
+    },
+    savingText: {
+      fontSize: 11,
+      color: C.textPrimary,
+      fontWeight: '800',
+      flex: 1,
+    },
+    btnAction: {
+      width: 24,
+      height: 24,
+      borderRadius: 6,
+      backgroundColor: C.primarySoftBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+  });
+}

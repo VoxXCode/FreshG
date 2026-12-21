@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useColorScheme, LogBox } from 'react-native';
+import { LogBox } from 'react-native';
 import { DarkTheme, DefaultTheme, ThemeProvider, Tabs, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
@@ -7,8 +7,10 @@ import * as Notifications from 'expo-notifications';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import BottomTabBar from '@/components/bottom-tab-bar';
 import { AuthProvider, useAuth } from '@/context/auth-context';
+import { IngredientsProvider } from '@/context/ingredients-context';
 import { PreferencesProvider, usePreferences } from '@/context/preferences-context';
 import { NotificationCenterProvider, useNotificationCenter } from '@/context/notification-context';
+import { AppThemeProvider, useAppTheme } from '@/context/theme-context';
 import { useAppState } from '@/hooks/use-app-state';
 
 LogBox.ignoreAllLogs(true);
@@ -96,10 +98,10 @@ function AuthNavigationGuard() {
 }
 
 function MainNavigation() {
-  const colorScheme = useColorScheme();
+  const { isDark } = useAppTheme();
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={isDark ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
       <AuthNavigationGuard />
       <GlobalLifecycleHandler />
@@ -118,6 +120,7 @@ function MainNavigation() {
 
         <Tabs.Screen name="notifikasi"          options={{ title: 'Notification', href: null }} />
         <Tabs.Screen name="setting-notifikasi"  options={{ title: 'Notification Settings', href: null }} />
+        <Tabs.Screen name="password-security"   options={{ title: 'Password & Security', href: null }} />
         <Tabs.Screen name="tips"                options={{ title: 'Tips & Resep', href: null }} />
         <Tabs.Screen name="lokasi"      options={{ href: null }} />
         <Tabs.Screen name="sensor"      options={{ href: null }} />
@@ -131,12 +134,16 @@ function MainNavigation() {
 
 export default function RootLayout() {
   return (
-    <PreferencesProvider>
-      <NotificationCenterProvider>
-        <AuthProvider>
-          <MainNavigation />
-        </AuthProvider>
-      </NotificationCenterProvider>
-    </PreferencesProvider>
+    <AppThemeProvider>
+      <PreferencesProvider>
+        <NotificationCenterProvider>
+          <AuthProvider>
+            <IngredientsProvider>
+              <MainNavigation />
+            </IngredientsProvider>
+          </AuthProvider>
+        </NotificationCenterProvider>
+      </PreferencesProvider>
+    </AppThemeProvider>
   );
 }

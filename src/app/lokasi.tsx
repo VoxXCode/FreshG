@@ -1,1306 +1,1998 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  TextInput,
   StatusBar,
-  Switch,
+  RefreshControl,
+  Modal,
+  Pressable,
+  Linking,
+  Alert,
   Platform,
   ActivityIndicator,
+  AppState,
+  type ScrollViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { MaterialIcons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import * as Location from 'expo-location';
+import * as Clipboard from 'expo-clipboard';
 
-import { useLocationService } from '@/hooks/use-location-service';
 import LocationMap from '@/components/location-map';
 import { BottomTabInset } from '@/constants/theme';
+import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
+import { locationPermissionStorage } from '@/utils/location-permission-storage';
+import {
+  MALANG_STORES,
+  MALANG_KECAMATAN_OPTIONS,
+  isWithinMalangBounds,
+  calculateHaversineMeters,
+  formatDistanceLabel,
+  isStoreOpenAt,
+  type StoreLocation,
+  type MalangKecamatanOption,
+} from '@/data/stores';
+import type { LocationCoordinates } from '@/types/location';
 
-const C = {
-  primary:            '#006c49',
-  primaryContainer:   '#10b981',
-  onPrimary:          '#ffffff',
-  secondary:          '#0284c7',
-  secondaryContainer: '#e0f2fe',
-  surface:            '#f8f9ff',
-  surfaceContainer:   '#e5eeff',
-  surfaceContainerLow:'#eff4ff',
-  surfaceLowest:      '#ffffff',
-  onSurface:          '#0b1c30',
-  onSurfaceVariant:   '#3c4a42',
-  outline:            '#6c7a71',
-  outlineVariant:     '#bbcabf',
-  error:              '#ba1a1a',
-  errorContainer:     '#ffdad6',
-  warning:            '#d97706',
-  warningContainer:   '#fef3c7',
-  purple:             '#6366f1',
-  purpleContainer:    '#e0e7ff',
-};
+type StoreFilterKey = 'all' | 'open' | 'nearby';
+type PermissionGateMode = 'checking' | 'pre_permission' | 'denied' | 'manual_prompt' | 'ready';
+
+async function checkExistingPermissionStatus(): Promise<'granted' | 'denied' | 'undetermined'> {
+  if (Platform.OS === 'web') {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      return 'denied';
+    }
+    try {
+      if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+        const result = await navigator.permissions.query({
+          name: 'geolocation' as PermissionName,
+        });
+        if (result.state === 'granted') return 'granted';
+        if (result.state === 'denied') return 'denied';
+      }
+    } catch {
+      // Fallback to stored user preference when Permissions API is unavailable
+    }
+    return 'undetermined';
+  }
+
+  try {
+    const perm = await Location.getForegroundPermissionsAsync();
+    if (perm.status === Location.PermissionStatus.GRANTED) {
+      return 'granted';
+    }
+    if (perm.status === Location.PermissionStatus.DENIED && !perm.canAskAgain) {
+      return 'denied';
+    }
+    return 'undetermined';
+  } catch {
+    return 'undetermined';
+  }
+}
+
+interface EnrichedStore extends StoreLocation {
+  distanceMeters: number;
+  distanceLabel: string;
+  isOpen: boolean;
+}
+
+type LocationFetchResult =
+  | { ok: true; coords: LocationCoordinates }
+  | { ok: false; permissionDenied: boolean; message: string };
+
+function getWebGeolocation(): Promise<LocationCoordinates> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject({ code: 0, message: 'Browser tidak mendukung layanan geolokasi.' });
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy:
+            typeof pos.coords.accuracy === 'number'
+              ? Math.round(pos.coords.accuracy * 10) / 10
+              : null,
+          altitude: pos.coords.altitude,
+          speed: pos.coords.speed,
+          timestamp: pos.timestamp,
+        });
+      },
+      (err) => {
+        reject(err);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 30000,
+      }
+    );
+  });
+}
+
+async function resolveDeviceLocation(): Promise<LocationFetchResult> {
+  try {
+    if (Platform.OS === 'web') {
+      try {
+        const coords = await getWebGeolocation();
+        return { ok: true, coords };
+      } catch (webErr: unknown) {
+        const errObj = webErr as { code?: number; message?: string };
+        if (errObj?.code === 1) {
+          return {
+            ok: false,
+            permissionDenied: true,
+            message:
+              'Izin lokasi ditolak oleh browser. Aktifkan izin lokasi untuk melihat toko terdekat atau pilih kecamatan di Malang secara manual.',
+          };
+        }
+        if (errObj?.code === 3) {
+          return {
+            ok: false,
+            permissionDenied: false,
+            message:
+              'Waktu tunggu sinyal lokasi habis. Tekan "Coba Lagi" atau pilih kecamatan Malang secara manual.',
+          };
+        }
+        return {
+          ok: false,
+          permissionDenied: false,
+          message:
+            errObj?.message ||
+            'Gagal mengambil lokasi dari browser. Gunakan "Coba Lagi" atau "Pilih Lokasi Manual".',
+        };
+      }
+    }
+
+    const existingPerm = await Location.getForegroundPermissionsAsync();
+    let status = existingPerm.status;
+    if (status !== Location.PermissionStatus.GRANTED) {
+      const requested = await Location.requestForegroundPermissionsAsync();
+      status = requested.status;
+    }
+
+    if (status !== Location.PermissionStatus.GRANTED) {
+      return {
+        ok: false,
+        permissionDenied: true,
+        message:
+          'Izin lokasi diperlukan untuk menemukan toko terdekat. Anda dapat mencoba lagi atau memilih kecamatan Malang secara manual.',
+      };
+    }
+
+    try {
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      return {
+        ok: true,
+        coords: {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy ? Math.round(pos.coords.accuracy * 10) / 10 : null,
+          altitude: pos.coords.altitude,
+          speed: pos.coords.speed,
+          timestamp: pos.timestamp,
+        },
+      };
+    } catch {
+      const lastKnown = await Location.getLastKnownPositionAsync();
+      if (lastKnown) {
+        return {
+          ok: true,
+          coords: {
+            latitude: lastKnown.coords.latitude,
+            longitude: lastKnown.coords.longitude,
+            accuracy: lastKnown.coords.accuracy
+              ? Math.round(lastKnown.coords.accuracy * 10) / 10
+              : null,
+            altitude: lastKnown.coords.altitude,
+            speed: lastKnown.coords.speed,
+            timestamp: lastKnown.timestamp,
+          },
+        };
+      }
+      return {
+        ok: false,
+        permissionDenied: false,
+        message:
+          'GPS tidak dapat membaca posisi Anda saat ini. Pastikan layanan lokasi aktif lalu tekan "Coba Lagi" atau "Pilih Lokasi Manual".',
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      permissionDenied: false,
+      message: 'Terjadi kendala saat mengambil posisi GPS. Silakan coba lagi atau pilih lokasi manual.',
+    };
+  }
+}
 
 export default function LokasiScreen() {
   const router = useRouter();
+  const { colors, isDark } = useAppTheme();
+  const s = useMemo(() => createStyles(colors), [colors]);
 
-  const {
-    permissionStatus,
-    location,
-    isLoadingLocation,
-    errorMsg,
-    address,
-    isLoadingAddress,
-    activeGeofence,
-    distanceToCenter,
-    isInsideGeofence,
-    geofenceBannerMessage,
-    isContinuousTracking,
-    accuracyLevel,
-    timeInterval,
-    distanceInterval,
-    isSimulated,
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
 
-    requestLocationPermission,
-    fetchCurrentLocation,
-    doReverseGeocode,
-    startContinuousTracking,
-    stopContinuousTracking,
-    simulateLocationMove,
-    setAccuracyLevel,
-    setTimeInterval,
-    setDistanceInterval,
-    dismissBanner,
-  } = useLocationService();
+  const [gateMode, setGateMode] = useState<PermissionGateMode>('checking');
+  const [isRequestingPermission, setIsRequestingPermission] = useState<boolean>(false);
+  const [userLocation, setUserLocation] = useState<LocationCoordinates | null>(null);
+  const [manualLabel, setManualLabel] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [permissionDenied, setPermissionDenied] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [batteryExplained, setBatteryExplained] = useState(false);
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
+  const [activeFilter, setActiveFilter] = useState<StoreFilterKey>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [showManualModal, setShowManualModal] = useState<boolean>(false);
+  const [copiedStoreId, setCopiedStoreId] = useState<string | null>(null);
+  const [nowDate, setNowDate] = useState<Date>(() => new Date());
 
-  const demoChecklist = useMemo(() => {
-    const hasGps = permissionStatus === Location.PermissionStatus.GRANTED;
-    const hasCoords = location !== null;
-    const hasMap = true;
-    const hasMarker = location !== null;
-    const hasReverseGeocode = address !== null && !isLoadingAddress;
-    const hasTestedGeofence = isSimulated || isInsideGeofence || distanceToCenter !== null;
-    const hasBatteryOpt = isContinuousTracking || batteryExplained;
+  const applyLocationResult = useCallback((result: LocationFetchResult) => {
+    if (!isMountedRef.current) return;
+    if (result.ok) {
+      setUserLocation(result.coords);
+      setManualLabel(null);
+      setPermissionDenied(false);
+      setErrorMsg(null);
+      setGateMode('ready');
+      setNowDate(new Date());
+      void locationPermissionStorage.save('granted');
+    } else if (result.permissionDenied) {
+      setPermissionDenied(true);
+      setErrorMsg(result.message);
+      setGateMode('denied');
+      void locationPermissionStorage.save('denied');
+    } else {
+      setPermissionDenied(false);
+      setErrorMsg(result.message);
+      setGateMode('ready');
+    }
+    setIsLoading(false);
+    setRefreshing(false);
+  }, []);
 
-    return [
-      { id: 1, title: 'Mengakses GPS & Permission', checked: hasGps },
-      { id: 2, title: 'Membaca Koordinat (Lat, Lng, Accuracy)', checked: hasCoords },
-      { id: 3, title: 'Menampilkan Peta Interaktif', checked: hasMap },
-      { id: 4, title: 'Menampilkan Marker & Posisi User', checked: hasMarker },
-      { id: 5, title: 'Melakukan Reverse Geocoding (Alamat)', checked: hasReverseGeocode },
-      { id: 6, title: 'Menguji Geofencing (Masuk/Keluar Area)', checked: hasTestedGeofence },
-      { id: 7, title: 'Menjelaskan Optimasi Baterai', checked: hasBatteryOpt },
-    ];
-  }, [
-    permissionStatus,
-    location,
-    address,
-    isLoadingAddress,
-    isSimulated,
-    isInsideGeofence,
-    distanceToCenter,
-    isContinuousTracking,
-    batteryExplained,
-  ]);
+  const runLocationFetch = useCallback(
+    async (mode: 'manual' | 'refresh') => {
+      setGateMode('ready');
+      if (mode === 'manual') {
+        setIsLoading(true);
+      } else {
+        setRefreshing(true);
+      }
+      const result = await resolveDeviceLocation();
+      applyLocationResult(result);
+    },
+    [applyLocationResult]
+  );
 
-  const completedCount = demoChecklist.filter((c) => c.checked).length;
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const initPermissionGate = async () => {
+      const [osPerm, storedChoice] = await Promise.all([
+        checkExistingPermissionStatus(),
+        locationPermissionStorage.load(),
+      ]);
+
+      if (!isMountedRef.current) return;
+
+      if (osPerm === 'granted') {
+        setGateMode('ready');
+        setIsLoading(true);
+        const result = await resolveDeviceLocation();
+        applyLocationResult(result);
+        return;
+      }
+
+      if (osPerm === 'denied' || storedChoice === 'denied') {
+        setPermissionDenied(true);
+        setGateMode('denied');
+        setIsLoading(false);
+        return;
+      }
+
+      if (storedChoice === 'later') {
+        setGateMode('manual_prompt');
+        setIsLoading(false);
+        return;
+      }
+
+      setGateMode('pre_permission');
+      setIsLoading(false);
+    };
+
+    void initPermissionGate();
+
+    const clockInterval = setInterval(() => {
+      setNowDate(new Date());
+    }, 60000);
+
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(clockInterval);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, [applyLocationResult]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || gateMode !== 'denied') return;
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void checkExistingPermissionStatus().then(async (status) => {
+          if (!isMountedRef.current) return;
+          if (status === 'granted') {
+            setGateMode('ready');
+            setIsLoading(true);
+            const result = await resolveDeviceLocation();
+            applyLocationResult(result);
+          }
+        });
+      }
+    });
+
+    return () => sub.remove();
+  }, [gateMode, applyLocationResult]);
+
+  const handleAllowLocation = useCallback(async () => {
+    setIsRequestingPermission(true);
+    try {
+      if (Platform.OS === 'web') {
+        try {
+          const coords = await getWebGeolocation();
+          if (!isMountedRef.current) return;
+          await locationPermissionStorage.save('granted');
+          setGateMode('ready');
+          applyLocationResult({ ok: true, coords });
+        } catch (webErr: unknown) {
+          if (!isMountedRef.current) return;
+          const errObj = webErr as { code?: number; message?: string };
+          if (errObj?.code === 1) {
+            await locationPermissionStorage.save('denied');
+            setPermissionDenied(true);
+            setErrorMsg(
+              'Izin akses lokasi ditolak oleh browser. Aktifkan izin lokasi di pengaturan situs browser atau pilih kecamatan secara manual.'
+            );
+            setGateMode('denied');
+          } else {
+            setGateMode('ready');
+            applyLocationResult({
+              ok: false,
+              permissionDenied: false,
+              message:
+                errObj?.code === 3
+                  ? 'Waktu tunggu sinyal lokasi habis. Tekan "Coba Lagi" atau pilih kecamatan Malang secara manual.'
+                  : errObj?.message ||
+                    'Gagal mengambil lokasi dari browser. Gunakan "Coba Lagi" atau "Pilih Lokasi Manual".',
+            });
+          }
+        }
+        return;
+      }
+
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (!isMountedRef.current) return;
+
+      if (status === Location.PermissionStatus.GRANTED) {
+        await locationPermissionStorage.save('granted');
+        setGateMode('ready');
+        setIsLoading(true);
+        const result = await resolveDeviceLocation();
+        applyLocationResult(result);
+      } else {
+        await locationPermissionStorage.save('denied');
+        setPermissionDenied(true);
+        setErrorMsg(
+          'Izin akses lokasi belum diizinkan. Anda bisa mengaktifkannya melalui Pengaturan perangkat atau memilih kecamatan di Malang secara manual.'
+        );
+        setGateMode('denied');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsRequestingPermission(false);
+      }
+    }
+  }, [applyLocationResult]);
+
+  const handleLater = useCallback(async () => {
+    await locationPermissionStorage.save('later');
+    router.back();
+  }, [router]);
+
+  const handleOpenSettings = useCallback(async () => {
+    try {
+      await Linking.openSettings();
+    } catch {
+      Alert.alert(
+        'Buka Pengaturan',
+        'Silakan buka Pengaturan perangkat lalu aktifkan izin Lokasi untuk FreshG.'
+      );
+    }
+  }, []);
+
+  const handleSelectManualDistrict = useCallback((district: MalangKecamatanOption) => {
+    setUserLocation({
+      latitude: district.lat,
+      longitude: district.lng,
+      accuracy: null,
+      timestamp: Date.now(),
+    });
+    setManualLabel(`Kec. ${district.nama}, Malang`);
+    setPermissionDenied(false);
+    setErrorMsg(null);
+    setIsLoading(false);
+    setGateMode('ready');
+    setSelectedStoreId(null);
+    setShowManualModal(false);
+    setNowDate(new Date());
+    void locationPermissionStorage.load().then((choice) => {
+      if (choice === 'undecided') {
+        void locationPermissionStorage.save('later');
+      }
+    });
+  }, []);
+
+  const isInsideMalang = useMemo(() => {
+    if (!userLocation) return false;
+    return isWithinMalangBounds(userLocation.latitude, userLocation.longitude);
+  }, [userLocation]);
+
+  const sortedStores = useMemo<EnrichedStore[]>(() => {
+    if (!userLocation || !isInsideMalang) return [];
+
+    return MALANG_STORES.map((store) => {
+      const distanceMeters = calculateHaversineMeters(
+        userLocation.latitude,
+        userLocation.longitude,
+        store.lat,
+        store.lng
+      );
+      return {
+        ...store,
+        distanceMeters,
+        distanceLabel: formatDistanceLabel(distanceMeters),
+        isOpen: isStoreOpenAt(store.jamBuka, nowDate),
+      };
+    }).sort((a, b) => a.distanceMeters - b.distanceMeters);
+  }, [userLocation, isInsideMalang, nowDate]);
+
+  const filteredStores = useMemo<EnrichedStore[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    return sortedStores.filter((store) => {
+      if (activeFilter === 'open' && !store.isOpen) return false;
+      if (activeFilter === 'nearby' && store.distanceMeters >= 3000) return false;
+      if (q.length > 0) {
+        const matchesName = store.nama.toLowerCase().includes(q);
+        const matchesAddr = store.alamat.toLowerCase().includes(q);
+        if (!matchesName && !matchesAddr) return false;
+      }
+      return true;
+    });
+  }, [sortedStores, activeFilter, searchQuery]);
+
+  const selectedStore = useMemo<EnrichedStore | null>(() => {
+    if (!selectedStoreId) return null;
+    return sortedStores.find((item) => item.id === selectedStoreId) ?? null;
+  }, [sortedStores, selectedStoreId]);
+
+  const mapStores = useMemo(() => {
+    const source = filteredStores.length > 0 ? filteredStores : sortedStores;
+    return source.map((store) => ({
+      id: store.id,
+      nama: store.nama,
+      alamat: store.alamat,
+      lat: store.lat,
+      lng: store.lng,
+      jamBuka: store.jamBuka,
+      distanceLabel: store.distanceLabel,
+      isOpen: store.isOpen,
+      hasBarcode: store.hasBarcode,
+    }));
+  }, [filteredStores, sortedStores]);
+
+  const handleSelectStore = useCallback((storeId: string, scrollToTop = false) => {
+    setSelectedStoreId(storeId);
+    if (scrollToTop) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }
+  }, []);
+
+  const handleOpenRoute = useCallback(async (store: EnrichedStore) => {
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${store.lat},${store.lng}`;
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Gagal Membuka Peta', 'Tidak dapat membuka Google Maps di perangkat ini.');
+    }
+  }, []);
+
+  const handleCallStore = useCallback(async (store: EnrichedStore) => {
+    const sanitized = store.telepon.replace(/[^+\d]/g, '');
+    if (!sanitized) return;
+    const telUrl = `tel:${sanitized}`;
+    try {
+      const supported = await Linking.canOpenURL(telUrl);
+      if (supported) {
+        await Linking.openURL(telUrl);
+      } else {
+        Alert.alert('Nomor Telepon Toko', `${store.nama}\n${store.telepon}`);
+      }
+    } catch {
+      Alert.alert('Nomor Telepon Toko', `${store.nama}\n${store.telepon}`);
+    }
+  }, []);
+
+  const handleCopyAddress = useCallback(async (store: EnrichedStore) => {
+    try {
+      await Clipboard.setStringAsync(store.alamat);
+      setCopiedStoreId(store.id);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setCopiedStoreId(null);
+        }
+      }, 2000);
+    } catch {
+      Alert.alert('Gagal Menyalin', 'Tidak dapat menyalin alamat ke clipboard.');
+    }
+  }, []);
+
+  const resetFilters = useCallback(() => {
+    setActiveFilter('all');
+    setSearchQuery('');
+  }, []);
 
   return (
     <SafeAreaView edges={['top']} style={s.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
+      <StatusBar barStyle={colors.statusBarStyle} />
 
       <View style={s.appBar}>
-        <TouchableOpacity style={s.backBtn} onPress={() => router.back()} activeOpacity={0.7}>
-          <MaterialIcons name="arrow-back" size={24} color={C.onSurface} />
+        <TouchableOpacity
+          style={s.backBtn}
+          onPress={() => router.back()}
+          activeOpacity={0.75}
+          accessibilityLabel="Kembali"
+        >
+          <MaterialIcons name="arrow-back" size={22} color={colors.textPrimary} />
         </TouchableOpacity>
+
         <View style={s.appBarTitleWrap}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={s.appBarTitle}>Location-Based Services</Text>
-            <View style={s.sprintBadge}>
-              <Text style={s.sprintBadgeTxt}>Sprint 08</Text>
-            </View>
-          </View>
-          <Text style={s.appBarSub}>Week 10 • PresidentKu / FreshG LBS</Text>
-        </View>
-        <View style={s.gpsStatusPill}>
-          <MaterialIcons
-            name={location ? 'gps-fixed' : 'gps-not-fixed'}
-            size={18}
-            color={location ? C.primary : C.outline}
-          />
-        </View>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={[s.scrollContent, { paddingBottom: BottomTabInset + 40 }]}
-        showsVerticalScrollIndicator={false}
-      >
-        {geofenceBannerMessage && (
-          <View
-            style={[
-              s.geofenceBanner,
-              isInsideGeofence ? s.geofenceBannerInside : s.geofenceBannerOutside,
-            ]}
-          >
-            <View style={s.bannerIconCol}>
-              <MaterialIcons
-                name={isInsideGeofence ? 'verified' : 'info'}
-                size={22}
-                color={isInsideGeofence ? '#15803d' : '#b45309'}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text
-                style={[
-                  s.bannerTitle,
-                  { color: isInsideGeofence ? '#15803d' : '#b45309' },
-                ]}
-              >
-                {isInsideGeofence ? 'Area Kampus UMM Terdeteksi' : 'Pemberitahuan Area'}
-              </Text>
-              <Text style={s.bannerText}>{geofenceBannerMessage}</Text>
-            </View>
-            <TouchableOpacity onPress={dismissBanner} style={s.bannerCloseBtn}>
-              <MaterialIcons name="close" size={18} color="#64748b" />
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {errorMsg && (
-          <View style={s.errorBanner}>
-            <MaterialIcons name="error-outline" size={20} color={C.error} />
-            <Text style={s.errorText}>{errorMsg}</Text>
-          </View>
-        )}
-
-        {isSimulated && (
-          <View style={s.simulatedBanner}>
-            <MaterialIcons name="science" size={18} color="#7c3aed" />
-            <Text style={s.simulatedText}>
-              Mode Simulasi Aktif untuk Pengujian Geofencing & Demo.
-            </Text>
-            <TouchableOpacity
-              onPress={fetchCurrentLocation}
-              style={s.simulatedResetBtn}
-              activeOpacity={0.8}
-            >
-              <Text style={s.simulatedResetTxt}>Gunakan GPS Asli</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <View style={s.taskCard}>
-          <View style={s.taskHeaderRow}>
-            <View style={s.taskBadge}>
-              <Text style={s.taskBadgeTxt}>TASK 01</Text>
-            </View>
-            <Text style={s.taskTitle}>Implement GPS Location</Text>
-          </View>
-          <Text style={s.taskDesc}>
-            Mengakses hardware GPS menggunakan modul `expo-location`, meminta perizinan lokasi, dan membaca metrik koordinat numerik.
+          <Text style={s.appBarTitle} numberOfLines={1}>
+            Toko Terdekat
           </Text>
+          <Text style={s.appBarSub} numberOfLines={1}>
+            Scan Barcode • Khusus Wilayah Malang
+          </Text>
+        </View>
 
-          <View style={s.permissionBox}>
-            <View style={s.permLeft}>
-              <MaterialIcons
-                name={
-                  permissionStatus === Location.PermissionStatus.GRANTED
-                    ? 'security'
-                    : 'lock'
-                }
-                size={20}
-                color={
-                  permissionStatus === Location.PermissionStatus.GRANTED
-                    ? C.primary
-                    : C.warning
-                }
-              />
-              <View>
-                <Text style={s.permTitle}>Status Perizinan Lokasi</Text>
-                <Text style={s.permSub}>
-                  {permissionStatus === Location.PermissionStatus.GRANTED
-                    ? 'Izin Foreground Diberikan (Granted)'
-                    : permissionStatus === Location.PermissionStatus.DENIED
-                    ? 'Izin Ditolak oleh Pengguna'
-                    : 'Belum Meminta Izin'}
-                </Text>
-              </View>
-            </View>
-            {permissionStatus !== Location.PermissionStatus.GRANTED && (
-              <TouchableOpacity
-                style={s.permReqBtn}
-                onPress={requestLocationPermission}
-                activeOpacity={0.8}
-              >
-                <Text style={s.permReqBtnTxt}>Minta Izin</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <View style={s.coordsDisplayCard}>
-            <View style={s.coordsHeaderRow}>
-              <View style={s.coordsIconWrap}>
-                <MaterialIcons name="my-location" size={20} color={C.primary} />
-              </View>
-              <Text style={s.coordsTitle}>Lokasi Saat Ini</Text>
-            </View>
-
-            <View style={s.coordRow}>
-              <View style={s.coordField}>
-                <MaterialIcons name="explore" size={16} color={C.secondary} />
-                <Text style={s.coordLabel}>Latitude</Text>
-              </View>
-              <Text style={s.coordValue}>
-                {location ? location.latitude.toFixed(6) : '—'}
-              </Text>
-            </View>
-
-            <View style={s.coordRow}>
-              <View style={s.coordField}>
-                <MaterialIcons name="explore" size={16} color={C.secondary} />
-                <Text style={s.coordLabel}>Longitude</Text>
-              </View>
-              <Text style={s.coordValue}>
-                {location ? location.longitude.toFixed(6) : '—'}
-              </Text>
-            </View>
-
-            <View style={[s.coordRow, { borderBottomWidth: 0 }]}>
-              <View style={s.coordField}>
-                <MaterialIcons name="network-check" size={16} color={C.secondary} />
-                <Text style={s.coordLabel}>Accuracy</Text>
-              </View>
-              <View style={s.accuracyBadge}>
-                <Text style={s.accuracyValue}>
-                  {location?.accuracy != null ? `±${location.accuracy} m` : '—'}
-                </Text>
-              </View>
-            </View>
-          </View>
-
+        {(gateMode === 'ready' || gateMode === 'manual_prompt') && (
           <TouchableOpacity
-            style={s.btnPrimary}
-            onPress={fetchCurrentLocation}
-            disabled={isLoadingLocation}
-            activeOpacity={0.85}
+            style={s.refreshLocBtn}
+            onPress={() => void runLocationFetch('manual')}
+            disabled={isLoading || refreshing}
+            activeOpacity={0.8}
           >
-            {isLoadingLocation ? (
-              <ActivityIndicator color={C.onPrimary} size="small" />
+            {isLoading ? (
+              <ActivityIndicator size="small" color={colors.primary} />
             ) : (
               <>
-                <MaterialIcons name="gps-fixed" size={20} color={C.onPrimary} />
-                <Text style={s.btnPrimaryTxt}>Ambil Lokasi</Text>
+                <MaterialIcons name="my-location" size={16} color={colors.primary} />
+                <Text style={s.refreshLocBtnText}>Ambil Lokasi</Text>
               </>
             )}
           </TouchableOpacity>
-        </View>
+        )}
+      </View>
 
-        <View style={s.taskCard}>
-          <View style={s.taskHeaderRow}>
-            <View style={s.taskBadge}>
-              <Text style={s.taskBadgeTxt}>TASK 02</Text>
-            </View>
-            <Text style={s.taskTitle}>Display Location on Map</Text>
-          </View>
-          <Text style={s.taskDesc}>
-            Menampilkan wadah peta interaktif (Maps SDK), memusatkan kamera pada posisi GPS, dan menampilkan marker posisi terkini.
-          </Text>
-
-          <LocationMap
-            userLocation={location}
-            geofence={activeGeofence}
-            isInsideGeofence={isInsideGeofence}
-            height={290}
-          />
-
-          <View style={s.mapLegendRow}>
-            <View style={s.legendItem}>
-              <View style={[s.legendDot, { backgroundColor: '#0284c7' }]} />
-              <Text style={s.legendTxt}>Lokasi Pengguna</Text>
-            </View>
-            <View style={s.legendItem}>
-              <View style={[s.legendDot, { backgroundColor: '#dc2626' }]} />
-              <Text style={s.legendTxt}>Kampus UMM</Text>
-            </View>
-            <View style={s.legendItem}>
-              <View
-                style={[
-                  s.legendCircle,
-                  { borderColor: isInsideGeofence ? '#10b981' : '#6366f1' },
-                ]}
-              />
-              <Text style={s.legendTxt}>Radius 500m</Text>
-            </View>
-          </View>
-        </View>
-
-        <View style={s.taskCard}>
-          <View style={s.taskHeaderRow}>
-            <View style={s.taskBadge}>
-              <Text style={s.taskBadgeTxt}>TASK 03</Text>
-            </View>
-            <Text style={s.taskTitle}>Location Intelligence</Text>
-          </View>
-          <Text style={s.taskDesc}>
-            A. Reverse Geocoding (mengubah koordinat GPS menjadi alamat terbaca) dan B. Geofencing (batas virtual deteksi masuk/keluar area).
-          </Text>
-
-          <View style={s.intelligenceSubcard}>
-            <View style={s.subcardHeader}>
-              <View style={s.subcardIconWrap}>
-                <MaterialIcons name="pin-drop" size={18} color="#7c3aed" />
-              </View>
-              <Text style={s.subcardTitle}>A. Reverse Geocoding</Text>
-            </View>
-            <Text style={s.subcardDesc}>
-              Konversi koordinat numerik menjadi alamat jalan, kecamatan, dan kota.
-            </Text>
-
-            <View style={s.addressBox}>
-              <MaterialIcons name="place" size={20} color={C.primary} style={{ marginTop: 2 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={s.addressLabel}>Alamat Saat Ini</Text>
-                {isLoadingAddress ? (
-                  <ActivityIndicator size="small" color={C.primary} style={{ marginVertical: 6 }} />
-                ) : (
-                  <Text style={s.addressText}>
-                    {address?.formattedAddress ||
-                      'Tekan "Ambil Lokasi" untuk mendeteksi alamat jalan.'}
-                  </Text>
-                )}
-              </View>
-            </View>
-
-            {location && (
-              <TouchableOpacity
-                style={s.btnOutlineSmall}
-                onPress={() => doReverseGeocode(location.latitude, location.longitude)}
-                disabled={isLoadingAddress}
-                activeOpacity={0.7}
-              >
-                <MaterialIcons name="refresh" size={16} color={C.primary} />
-                <Text style={s.btnOutlineSmallTxt}>Perbarui Alamat</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <View style={s.intelligenceSubcard}>
-            <View style={s.subcardHeader}>
-              <View style={[s.subcardIconWrap, { backgroundColor: '#fef3c7' }]}>
-                <MaterialCommunityIcons name="map-marker-radius" size={18} color="#d97706" />
-              </View>
-              <Text style={s.subcardTitle}>B. Geofencing Area</Text>
-            </View>
-            <Text style={s.subcardDesc}>
-              Membuat batas virtual radius 500 meter di sekitar target dan mendeteksi transisi posisi pengguna.
-            </Text>
-
-            <View
-              style={[
-                s.geofenceStatusBox,
-                isInsideGeofence ? s.geofenceBoxInside : s.geofenceBoxOutside,
-              ]}
-            >
-              <View style={s.geofenceStatusTop}>
-                <MaterialIcons
-                  name="school"
-                  size={22}
-                  color={isInsideGeofence ? '#15803d' : '#4338ca'}
-                />
-                <Text style={s.geofenceTargetName}>{activeGeofence.name}</Text>
-                <View
-                  style={[
-                    s.statusTag,
-                    isInsideGeofence ? s.statusTagInside : s.statusTagOutside,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      s.statusTagTxt,
-                      isInsideGeofence ? s.statusTagTxtInside : s.statusTagTxtOutside,
-                    ]}
-                  >
-                    {isInsideGeofence ? '✓ Dalam Area' : '✕ Di Luar Area'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={s.geofenceMetricsRow}>
-                <View style={s.metricItem}>
-                  <Text style={s.metricLbl}>Radius Virtual</Text>
-                  <Text style={s.metricVal}>{activeGeofence.radius} meter</Text>
-                </View>
-                <View style={s.metricDivider} />
-                <View style={s.metricItem}>
-                  <Text style={s.metricLbl}>Jarak dari Pusat</Text>
-                  <Text style={s.metricVal}>
-                    {distanceToCenter !== null ? `${distanceToCenter} m` : '—'}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={s.simulationSection}>
-              <Text style={s.simTitle}>Uji Skenario Geofence (Demo Event):</Text>
-              <View style={s.simButtonsRow}>
-                <TouchableOpacity
-                  style={[s.simBtn, { backgroundColor: '#dcfce7', borderColor: '#86efac' }]}
-                  onPress={() => simulateLocationMove('inside')}
-                  activeOpacity={0.8}
-                >
-                  <MaterialIcons name="login" size={16} color="#15803d" />
-                  <Text style={[s.simBtnTxt, { color: '#15803d' }]}>Masuk Kampus</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[s.simBtn, { backgroundColor: '#fee2e2', borderColor: '#fca5a5' }]}
-                  onPress={() => simulateLocationMove('outside')}
-                  activeOpacity={0.8}
-                >
-                  <MaterialIcons name="logout" size={16} color="#b91c1c" />
-                  <Text style={[s.simBtnTxt, { color: '#b91c1c' }]}>Keluar Kampus</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[s.simBtn, { backgroundColor: '#e0f2fe', borderColor: '#7dd3fc' }]}
-                  onPress={() => simulateLocationMove('center')}
-                  activeOpacity={0.8}
-                >
-                  <MaterialIcons name="gps-fixed" size={16} color="#0369a1" />
-                  <Text style={[s.simBtnTxt, { color: '#0369a1' }]}>Tepat di Pusat</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        <View style={s.taskCard}>
-          <View style={s.taskHeaderRow}>
-            <View style={[s.taskBadge, { backgroundColor: '#fef08a' }]}>
-              <Text style={[s.taskBadgeTxt, { color: '#854d0e' }]}>OPTIMASI</Text>
-            </View>
-            <Text style={s.taskTitle}>Battery Optimization</Text>
-          </View>
-          <Text style={s.taskDesc}>
-            Menyeimbangkan antara akurasi, kebutuhan fitur aplikasi, dan konsumsi baterai dengan memfilter frekuensi update dan membersihkan subscription.
-          </Text>
-
-          <View style={s.trackingToggleRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.trackingToggleTitle}>Pelacakan Berkelanjutan (Watch)</Text>
-              <Text style={s.trackingToggleSub}>
-                {isContinuousTracking
-                  ? 'Aktif: Lokasi diperbarui berkala sesuai interval'
-                  : 'Hemat Daya: Listener dimatikan ketika tidak dipakai'}
-              </Text>
-            </View>
-            <Switch
-              value={isContinuousTracking}
-              onValueChange={(val) => {
-                if (val) startContinuousTracking();
-                else stopContinuousTracking();
-              }}
-              trackColor={{ false: C.outlineVariant, true: C.primaryContainer }}
-              thumbColor={C.surfaceLowest}
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={[s.scrollContent, { paddingBottom: BottomTabInset + 36 }]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          gateMode === 'ready' ? (
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void runLocationFetch('refresh')}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
             />
+          ) : undefined
+        }
+      >
+        {gateMode === 'checking' ? (
+          <View style={s.permissionGateCard}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={s.permissionGateSub}>Memeriksa status izin lokasi...</Text>
           </View>
-
-          <View style={s.optConfigSection}>
-            <Text style={s.optConfigLabel}>1. Accuracy Configuration</Text>
-            <View style={s.optPillsRow}>
-              {[
-                { label: 'Low (Hemat)', val: Location.Accuracy.Low },
-                { label: 'Balanced (Rekomendasi)', val: Location.Accuracy.Balanced },
-                { label: 'High (Presisi)', val: Location.Accuracy.High },
-              ].map((item) => (
-                <TouchableOpacity
-                  key={item.label}
-                  style={[
-                    s.optPill,
-                    accuracyLevel === item.val && s.optPillActive,
-                  ]}
-                  onPress={() => setAccuracyLevel(item.val)}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[
-                      s.optPillTxt,
-                      accuracyLevel === item.val && s.optPillTxtActive,
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+        ) : gateMode === 'pre_permission' ? (
+          <View style={s.permissionGateCard}>
+            <View style={s.permissionIconCircle}>
+              <MaterialIcons name="location-on" size={38} color={colors.primary} />
             </View>
-          </View>
-
-          <View style={s.optConfigSection}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={s.optConfigLabel}>2. Update Interval & Distance Filter</Text>
-              <Text style={{ fontSize: 10, color: C.secondary, fontWeight: '700' }}>
-                {timeInterval / 1000}s / {distanceInterval}m
-              </Text>
-            </View>
-            <View style={s.optPillsRow}>
-              {[
-                { label: '5 detik / 10 m', time: 5000, dist: 10 },
-                { label: '10 detik / 25 m', time: 10000, dist: 25 },
-                { label: '30 detik / 50 m', time: 30000, dist: 50 },
-              ].map((item) => (
-                <TouchableOpacity
-                  key={item.label}
-                  style={[
-                    s.optPill,
-                    timeInterval === item.time && s.optPillActive,
-                  ]}
-                  onPress={() => {
-                    setTimeInterval(item.time);
-                    setDistanceInterval(item.dist);
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[
-                      s.optPillTxt,
-                      timeInterval === item.time && s.optPillTxtActive,
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          <View style={s.comparisonCard}>
-            <Text style={s.compCardTitle}>Perbandingan Efisiensi Daya</Text>
-            <View style={s.compRow}>
-              <View style={[s.compBox, s.compBoxBad]}>
-                <View style={s.compBoxHeader}>
-                  <MaterialIcons name="cancel" size={16} color="#dc2626" />
-                  <Text style={s.compBadTitle}>Tidak Efisien</Text>
-                </View>
-                <Text style={s.compItem}>• GPS terus aktif 100%</Text>
-                <Text style={s.compItem}>• Update terlalu sering</Text>
-                <Text style={s.compItem}>• Akurasi selalu maksimum</Text>
-                <Text style={s.compItem}>• Subscription tidak dihapus</Text>
-              </View>
-
-              <View style={[s.compBox, s.compBoxGood]}>
-                <View style={s.compBoxHeader}>
-                  <MaterialIcons name="check-circle" size={16} color="#16a34a" />
-                  <Text style={s.compGoodTitle}>Lebih Efisien</Text>
-                </View>
-                <Text style={s.compItem}>• GPS sesuai kebutuhan</Text>
-                <Text style={s.compItem}>• Interval terkontrol</Text>
-                <Text style={s.compItem}>• Akurasi seimbang</Text>
-                <Text style={s.compItem}>• Subscription dibersihkan</Text>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        <View style={s.taskCard}>
-          <View style={s.taskHeaderRow}>
-            <View style={[s.taskBadge, { backgroundColor: '#bbf7d0' }]}>
-              <Text style={[s.taskBadgeTxt, { color: '#166534' }]}>CHECKLIST DEMO</Text>
-            </View>
-            <Text style={s.taskTitle}>Sprint 08 Completion</Text>
-          </View>
-          <Text style={s.taskDesc}>
-            Mahasiswa mendemonstrasikan hasil implementasi fitur berbasis lokasi pada aplikasi:
-          </Text>
-
-          <View style={s.progressRow}>
-            <Text style={s.progressLabel}>Kemajuan Sprint:</Text>
-            <Text style={s.progressCount}>
-              {completedCount} dari {demoChecklist.length} Selesai
+            <Text style={s.permissionGateTitle}>Izinkan Akses Lokasi?</Text>
+            <Text style={s.permissionGateSub}>
+              Kami memakai lokasimu untuk menemukan toko buah & sayur dengan scan barcode terdekat di
+              Malang. Lokasimu tidak dibagikan ke pihak lain.
             </Text>
-          </View>
 
-          <View style={s.checklistContainer}>
-            {demoChecklist.map((item) => (
+            <View style={s.permissionBtnsCol}>
               <TouchableOpacity
-                key={item.id}
-                style={s.checklistItem}
-                onPress={() => {
-                  if (item.id === 7) setBatteryExplained(!batteryExplained);
-                }}
-                activeOpacity={item.id === 7 ? 0.7 : 1}
+                style={[s.permissionPrimaryBtn, isRequestingPermission && { opacity: 0.7 }]}
+                onPress={() => void handleAllowLocation()}
+                disabled={isRequestingPermission}
+                activeOpacity={0.85}
               >
-                <View
-                  style={[
-                    s.checkCircle,
-                    item.checked && s.checkCircleChecked,
-                  ]}
-                >
-                  {item.checked ? (
-                    <MaterialIcons name="check" size={16} color="#ffffff" />
-                  ) : (
-                    <Text style={s.checkNumber}>{item.id}</Text>
-                  )}
-                </View>
-                <Text
-                  style={[
-                    s.checkText,
-                    item.checked && s.checkTextChecked,
-                  ]}
-                >
-                  {item.title}
-                </Text>
-                {item.id === 7 && !batteryExplained && (
-                  <Text style={s.tapToMark}>(Tekan untuk tanda)</Text>
+                {isRequestingPermission ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <>
+                    <MaterialIcons name="my-location" size={18} color="#ffffff" />
+                    <Text style={s.permissionPrimaryBtnText}>Izinkan</Text>
+                  </>
                 )}
               </TouchableOpacity>
+
+              <TouchableOpacity
+                style={s.permissionSecondaryBtn}
+                onPress={() => setShowManualModal(true)}
+                disabled={isRequestingPermission}
+                activeOpacity={0.85}
+              >
+                <MaterialIcons name="location-city" size={18} color={colors.textPrimary} />
+                <Text style={s.permissionSecondaryBtnText}>Pilih Lokasi Manual</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={s.permissionLaterBtn}
+                onPress={() => void handleLater()}
+                disabled={isRequestingPermission}
+                activeOpacity={0.75}
+              >
+                <Text style={s.permissionLaterBtnText}>Nanti Saja</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : gateMode === 'denied' ? (
+          <View style={s.permissionGateCard}>
+            <View style={[s.permissionIconCircle, { backgroundColor: colors.errorBg }]}>
+              <MaterialIcons name="location-disabled" size={36} color={colors.error} />
+            </View>
+            <Text style={s.permissionGateTitle}>Izin Lokasi Ditolak</Text>
+            <Text style={s.permissionGateSub}>
+              {errorMsg ||
+                'FreshG belum mendapatkan izin lokasi untuk mencari toko terdekat di wilayah Malang.'}
+            </Text>
+
+            {Platform.OS === 'web' && (
+              <View style={s.browserGuideBox}>
+                <MaterialIcons name="info-outline" size={18} color={colors.textBrand} />
+                <Text style={s.browserGuideText}>
+                  Untuk mengaktifkan izin di browser: klik ikon gembok / pengaturan situs di bilah
+                  alamat browser, ubah izin Lokasi ke &quot;Izinkan&quot; (Allow), lalu tekan Coba
+                  Lagi.
+                </Text>
+              </View>
+            )}
+
+            <View style={s.permissionBtnsCol}>
+              {Platform.OS !== 'web' && (
+                <TouchableOpacity
+                  style={s.permissionPrimaryBtn}
+                  onPress={() => void handleOpenSettings()}
+                  activeOpacity={0.85}
+                >
+                  <MaterialIcons name="settings" size={18} color="#ffffff" />
+                  <Text style={s.permissionPrimaryBtnText}>Buka Pengaturan</Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                style={
+                  Platform.OS === 'web' ? s.permissionPrimaryBtn : s.permissionSecondaryBtn
+                }
+                onPress={() => setShowManualModal(true)}
+                activeOpacity={0.85}
+              >
+                <MaterialIcons
+                  name="location-city"
+                  size={18}
+                  color={Platform.OS === 'web' ? '#ffffff' : colors.textPrimary}
+                />
+                <Text
+                  style={
+                    Platform.OS === 'web'
+                      ? s.permissionPrimaryBtnText
+                      : s.permissionSecondaryBtnText
+                  }
+                >
+                  Pilih Lokasi Manual
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={s.permissionSecondaryBtn}
+                onPress={() => void handleAllowLocation()}
+                disabled={isRequestingPermission}
+                activeOpacity={0.85}
+              >
+                {isRequestingPermission ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <>
+                    <MaterialIcons name="refresh" size={18} color={colors.textPrimary} />
+                    <Text style={s.permissionSecondaryBtnText}>Coba Lagi</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <>
+            <View style={s.locationSummaryBar}>
+              <View style={s.locationSummaryLeft}>
+                <View
+                  style={[
+                    s.locationIconBox,
+                    {
+                      backgroundColor: userLocation
+                        ? isInsideMalang
+                          ? colors.primaryLight
+                          : colors.tagYellowBg
+                        : colors.surfaceAlt,
+                    },
+                  ]}
+                >
+                  <MaterialIcons
+                    name={
+                      manualLabel
+                        ? 'edit-location-alt'
+                        : userLocation
+                          ? 'gps-fixed'
+                          : 'gps-not-fixed'
+                    }
+                    size={18}
+                    color={
+                      userLocation
+                        ? isInsideMalang
+                          ? colors.primary
+                          : colors.tagYellowText
+                        : colors.textMuted
+                    }
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.locationSummaryTitle} numberOfLines={1}>
+                    {manualLabel
+                      ? `Lokasi Manual: ${manualLabel}`
+                      : userLocation
+                        ? isInsideMalang
+                          ? 'Terdeteksi di Area Malang'
+                          : 'Di Luar Area Malang'
+                        : isLoading
+                          ? 'Mendeteksi posisi GPS...'
+                          : 'Mode Tanpa GPS'}
+                  </Text>
+                  <Text style={s.locationSummarySub} numberOfLines={1}>
+                    {userLocation
+                      ? `${userLocation.latitude.toFixed(5)}, ${userLocation.longitude.toFixed(5)}${
+                          userLocation.accuracy != null ? ` (±${userLocation.accuracy} m)` : ''
+                        }`
+                      : 'Pilih kecamatan Malang atau tekan Ambil Lokasi'}
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={s.manualTriggerChip}
+                onPress={() => setShowManualModal(true)}
+                activeOpacity={0.8}
+              >
+                <Feather name="map-pin" size={13} color={colors.textBrand} />
+                <Text style={s.manualTriggerText}>Manual</Text>
+              </TouchableOpacity>
+            </View>
+
+            {gateMode === 'manual_prompt' && !userLocation && (
+              <View style={s.permissionGateCard}>
+                <View style={s.permissionIconCircle}>
+                  <MaterialIcons name="edit-location-alt" size={34} color={colors.primary} />
+                </View>
+                <Text style={s.permissionGateTitle}>Pilih Lokasi di Malang</Text>
+                <Text style={s.permissionGateSub}>
+                  Anda sebelumnya memilih untuk menunda izin GPS. Silakan pilih kecamatan secara
+                  manual atau aktifkan GPS lewat tombol Ambil Lokasi.
+                </Text>
+
+                <View style={s.permissionBtnsCol}>
+                  <TouchableOpacity
+                    style={s.permissionPrimaryBtn}
+                    onPress={() => setShowManualModal(true)}
+                    activeOpacity={0.85}
+                  >
+                    <MaterialIcons name="location-city" size={18} color="#ffffff" />
+                    <Text style={s.permissionPrimaryBtnText}>Pilih Lokasi Manual</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={s.permissionSecondaryBtn}
+                    onPress={() => void runLocationFetch('manual')}
+                    activeOpacity={0.85}
+                  >
+                    <MaterialIcons name="my-location" size={18} color={colors.textPrimary} />
+                    <Text style={s.permissionSecondaryBtnText}>Ambil Lokasi (GPS)</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+        {errorMsg && (
+          <View style={s.errorCard}>
+            <View style={s.errorHeaderRow}>
+              <View style={s.errorIconCircle}>
+                <MaterialIcons
+                  name={permissionDenied ? 'location-disabled' : 'error-outline'}
+                  size={22}
+                  color={colors.error}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.errorTitle}>
+                  {permissionDenied ? 'Izin Lokasi Ditolak' : 'Gagal Mengambil Lokasi'}
+                </Text>
+                <Text style={s.errorDesc}>{errorMsg}</Text>
+              </View>
+            </View>
+
+            <View style={s.errorActionsRow}>
+              <TouchableOpacity
+                style={s.retryBtn}
+                onPress={() => void runLocationFetch('manual')}
+                activeOpacity={0.85}
+              >
+                <MaterialIcons name="refresh" size={17} color="#ffffff" />
+                <Text style={s.retryBtnText}>Coba Lagi</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={s.manualBtn}
+                onPress={() => setShowManualModal(true)}
+                activeOpacity={0.85}
+              >
+                <MaterialIcons name="location-city" size={17} color={colors.textPrimary} />
+                <Text style={s.manualBtnText}>Pilih Lokasi Manual</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {isLoading && !userLocation ? (
+          <View style={s.skeletonContainer}>
+            <View style={s.skeletonMap} />
+            <View style={s.skeletonSearch} />
+            {[1, 2, 3].map((item) => (
+              <View key={item} style={s.skeletonCard}>
+                <View style={s.skeletonTitle} />
+                <View style={s.skeletonLine} />
+                <View style={s.skeletonBadgesRow}>
+                  <View style={s.skeletonBadge} />
+                  <View style={s.skeletonBadgeWide} />
+                </View>
+              </View>
             ))}
           </View>
-        </View>
+        ) : userLocation && !isInsideMalang ? (
+          <View style={s.outsideMalangCard}>
+            <View style={s.outsideIconWrap}>
+              <MaterialCommunityIcons
+                name="map-marker-off-outline"
+                size={38}
+                color={colors.tagYellowText}
+              />
+            </View>
+            <Text style={s.outsideTitle}>Layanan ini hanya tersedia di area Malang</Text>
+            <Text style={s.outsideSub}>
+              Posisi Anda saat ini ({userLocation.latitude.toFixed(4)},{' '}
+              {userLocation.longitude.toFixed(4)}) berada di luar wilayah Malang. Fitur pencarian toko
+              mitra Scan Barcode saat ini hanya aktif untuk area Malang.
+            </Text>
+
+            <View style={s.outsideActionsRow}>
+              <TouchableOpacity
+                style={s.retryBtn}
+                onPress={() => void runLocationFetch('manual')}
+                activeOpacity={0.85}
+              >
+                <MaterialIcons name="my-location" size={17} color="#ffffff" />
+                <Text style={s.retryBtnText}>Ambil Lokasi</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={s.manualBtn}
+                onPress={() => setShowManualModal(true)}
+                activeOpacity={0.85}
+              >
+                <MaterialIcons name="location-city" size={17} color={colors.textPrimary} />
+                <Text style={s.manualBtnText}>Pilih Lokasi Manual</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : userLocation && isInsideMalang ? (
+          <>
+            <View style={s.mapCard}>
+              <LocationMap
+                userLocation={userLocation}
+                stores={mapStores}
+                selectedStoreId={selectedStoreId}
+                onSelectStore={(id) => handleSelectStore(id, false)}
+                isDarkMode={isDark}
+                height={270}
+              />
+              <View style={s.mapLegendRow}>
+                <View style={s.legendItem}>
+                  <View style={[s.legendDot, { backgroundColor: '#0284c7' }]} />
+                  <Text style={s.legendText}>Lokasi Saya</Text>
+                </View>
+                <View style={s.legendItem}>
+                  <View style={[s.legendDot, { backgroundColor: '#16a34a' }]} />
+                  <Text style={s.legendText}>Toko Buka</Text>
+                </View>
+                <View style={s.legendItem}>
+                  <View style={[s.legendDot, { backgroundColor: '#64748b' }]} />
+                  <Text style={s.legendText}>Tutup</Text>
+                </View>
+              </View>
+            </View>
+
+            {selectedStore && (
+              <View style={s.detailCard}>
+                <View style={s.detailTopRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.detailEyebrow}>Detail Toko Terpilih</Text>
+                    <Text style={s.detailTitle}>{selectedStore.nama}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={s.detailCloseBtn}
+                    onPress={() => setSelectedStoreId(null)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={s.badgeWrapRow}>
+                  <View
+                    style={[
+                      s.statusBadge,
+                      {
+                        backgroundColor: selectedStore.isOpen
+                          ? colors.tagGreenBg
+                          : colors.tagRedBg,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        s.statusBadgeText,
+                        {
+                          color: selectedStore.isOpen
+                            ? colors.tagGreenText
+                            : colors.tagRedText,
+                        },
+                      ]}
+                    >
+                      {selectedStore.isOpen ? 'Buka' : 'Tutup'}
+                    </Text>
+                  </View>
+
+                  <View style={s.distancePill}>
+                    <MaterialIcons name="near-me" size={12} color={colors.textBrand} />
+                    <Text style={s.distancePillText}>{selectedStore.distanceLabel}</Text>
+                  </View>
+
+                  {selectedStore.hasBarcode && (
+                    <View style={s.barcodeBadge}>
+                      <MaterialCommunityIcons
+                        name="barcode-scan"
+                        size={12}
+                        color={colors.primary}
+                      />
+                      <Text style={s.barcodeBadgeText}>Ada Scan Barcode</Text>
+                    </View>
+                  )}
+                </View>
+
+                <View style={s.detailInfoRows}>
+                  <View style={s.detailInfoRow}>
+                    <MaterialIcons
+                      name="place"
+                      size={16}
+                      color={colors.textSecondary}
+                      style={{ marginTop: 1 }}
+                    />
+                    <Text style={s.detailInfoText}>{selectedStore.alamat}</Text>
+                  </View>
+                  <View style={s.detailInfoRow}>
+                    <MaterialIcons name="schedule" size={16} color={colors.textSecondary} />
+                    <Text style={s.detailInfoText}>Jam Buka: {selectedStore.jamBuka} WIB</Text>
+                  </View>
+                  <View style={s.detailInfoRow}>
+                    <MaterialIcons name="phone" size={16} color={colors.textSecondary} />
+                    <Text style={s.detailInfoText}>Telepon: {selectedStore.telepon}</Text>
+                  </View>
+                </View>
+
+                <View style={s.detailActionsRow}>
+                  <TouchableOpacity
+                    style={s.detailPrimaryBtn}
+                    onPress={() => void handleOpenRoute(selectedStore)}
+                    activeOpacity={0.85}
+                  >
+                    <MaterialIcons name="directions" size={17} color="#ffffff" />
+                    <Text style={s.detailPrimaryBtnText}>Rute</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={s.detailSecondaryBtn}
+                    onPress={() => void handleCallStore(selectedStore)}
+                    activeOpacity={0.85}
+                  >
+                    <MaterialIcons name="call" size={16} color={colors.textPrimary} />
+                    <Text style={s.detailSecondaryBtnText}>Telepon</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={s.detailSecondaryBtn}
+                    onPress={() => void handleCopyAddress(selectedStore)}
+                    activeOpacity={0.85}
+                  >
+                    <MaterialIcons
+                      name={copiedStoreId === selectedStore.id ? 'check' : 'content-copy'}
+                      size={16}
+                      color={
+                        copiedStoreId === selectedStore.id ? colors.primary : colors.textPrimary
+                      }
+                    />
+                    <Text
+                      style={[
+                        s.detailSecondaryBtnText,
+                        copiedStoreId === selectedStore.id && { color: colors.primary },
+                      ]}
+                    >
+                      {copiedStoreId === selectedStore.id ? 'Tersalin!' : 'Salin Alamat'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            <View style={s.searchBox}>
+              <Feather name="search" size={17} color={colors.primary} style={{ marginRight: 8 }} />
+              <TextInput
+                style={s.searchInput}
+                placeholder="Cari nama toko atau jalan..."
+                placeholderTextColor={colors.textMuted}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                autoCapitalize="none"
+                returnKeyType="search"
+              />
+              {searchQuery.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => setSearchQuery('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <MaterialIcons name="close" size={18} color={colors.textMuted} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={s.chipsRow}
+            >
+              {(
+                [
+                  { key: 'all', label: 'Semua' },
+                  { key: 'open', label: 'Buka Sekarang' },
+                  { key: 'nearby', label: 'Terdekat (<3 km)' },
+                ] as const
+              ).map((chip) => {
+                const isActive = activeFilter === chip.key;
+                return (
+                  <TouchableOpacity
+                    key={chip.key}
+                    style={[s.filterChip, isActive && s.filterChipActive]}
+                    onPress={() => setActiveFilter(chip.key)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[s.filterChipText, isActive && s.filterChipTextActive]}>
+                      {chip.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <View style={s.sectionHeaderRow}>
+              <Text style={s.sectionTitle}>Toko Terdekat</Text>
+              <Text style={s.sectionCount}>{filteredStores.length} toko</Text>
+            </View>
+
+            {filteredStores.length === 0 ? (
+              <View style={s.emptyCard}>
+                <MaterialCommunityIcons
+                  name="store-search-outline"
+                  size={44}
+                  color={colors.textMuted}
+                />
+                <Text style={s.emptyTitle}>Tidak ada toko yang cocok</Text>
+                <Text style={s.emptySub}>
+                  Coba ubah kata kunci pencarian atau filter jarak/jam buka yang sedang aktif.
+                </Text>
+                <TouchableOpacity style={s.emptyResetBtn} onPress={resetFilters} activeOpacity={0.85}>
+                  <Text style={s.emptyResetBtnText}>Reset Filter</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              filteredStores.map((store) => {
+                const isSelected = store.id === selectedStoreId;
+                return (
+                  <TouchableOpacity
+                    key={store.id}
+                    style={[s.storeCard, isSelected && s.storeCardSelected]}
+                    onPress={() => handleSelectStore(store.id, true)}
+                    activeOpacity={0.82}
+                  >
+                    <View style={s.storeHeaderRow}>
+                      <View style={{ flex: 1, paddingRight: 8 }}>
+                        <Text style={s.storeName}>{store.nama}</Text>
+                        <Text style={s.storeAddress} numberOfLines={2}>
+                          {store.alamat}
+                        </Text>
+                      </View>
+                      <View style={s.distancePill}>
+                        <Text style={s.distancePillText}>{store.distanceLabel}</Text>
+                      </View>
+                    </View>
+
+                    <View style={s.storeFooterRow}>
+                      <View
+                        style={[
+                          s.statusBadge,
+                          {
+                            backgroundColor: store.isOpen ? colors.tagGreenBg : colors.tagRedBg,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.statusBadgeText,
+                            { color: store.isOpen ? colors.tagGreenText : colors.tagRedText },
+                          ]}
+                        >
+                          {store.isOpen ? 'Buka' : 'Tutup'}
+                        </Text>
+                      </View>
+
+                      <View style={s.hoursBadge}>
+                        <MaterialIcons name="schedule" size={12} color={colors.textSecondary} />
+                        <Text style={s.hoursBadgeText}>{store.jamBuka}</Text>
+                      </View>
+
+                      {store.hasBarcode && (
+                        <View style={s.barcodeBadge}>
+                          <MaterialCommunityIcons
+                            name="barcode-scan"
+                            size={12}
+                            color={colors.primary}
+                          />
+                          <Text style={s.barcodeBadgeText}>Ada Scan Barcode</Text>
+                        </View>
+                      )}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </>
+        ) : null}
+          </>
+        )}
       </ScrollView>
+
+      <Modal
+        visible={showManualModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowManualModal(false)}
+      >
+        <View style={s.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowManualModal(false)} />
+          <View style={s.modalContent}>
+            <View style={s.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.modalTitle}>Pilih Kecamatan di Malang</Text>
+                <Text style={s.modalSub}>
+                  Pilih area kecamatan untuk menampilkan toko terdekat dengan Scan Barcode.
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowManualModal(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <MaterialIcons name="close" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={s.districtList}>
+              {MALANG_KECAMATAN_OPTIONS.map((district) => (
+                <TouchableOpacity
+                  key={district.id}
+                  style={s.districtOption}
+                  onPress={() => handleSelectManualDistrict(district)}
+                  activeOpacity={0.8}
+                >
+                  <View style={s.districtIcon}>
+                    <MaterialIcons name="location-on" size={20} color={colors.primary} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.districtName}>Kecamatan {district.nama}</Text>
+                    <Text style={s.districtMeta}>{district.keterangan}</Text>
+                  </View>
+                  <MaterialIcons name="chevron-right" size={20} color={colors.textMuted} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-const s = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: C.surface,
-  },
-  appBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: C.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: C.surfaceContainer,
-  },
-  backBtn: {
-    padding: 8,
-    borderRadius: 99,
-    marginRight: 6,
-  },
-  appBarTitleWrap: {
-    flex: 1,
-  },
-  appBarTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: C.onSurface,
-  },
-  sprintBadge: {
-    backgroundColor: C.secondaryContainer,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  sprintBadgeTxt: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: C.secondary,
-  },
-  appBarSub: {
-    fontSize: 11,
-    color: C.outline,
-    marginTop: 1,
-  },
-  gpsStatusPill: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: C.surfaceContainerLow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scrollContent: {
-    padding: 16,
-    gap: 16,
-  },
-  geofenceBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    padding: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  geofenceBannerInside: {
-    backgroundColor: '#f0fdf4',
-    borderColor: '#86efac',
-  },
-  geofenceBannerOutside: {
-    backgroundColor: '#fffbeb',
-    borderColor: '#fde68a',
-  },
-  bannerIconCol: {
-    paddingTop: 1,
-  },
-  bannerTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 2,
-  },
-  bannerText: {
-    fontSize: 12,
-    color: '#334155',
-    lineHeight: 17,
-  },
-  bannerCloseBtn: {
-    padding: 4,
-  },
-  errorBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: C.errorContainer,
-    padding: 12,
-    borderRadius: 12,
-  },
-  errorText: {
-    fontSize: 12,
-    color: C.error,
-    flex: 1,
-    fontWeight: '600',
-  },
-  simulatedBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#f5f3ff',
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#ddd6fe',
-  },
-  simulatedText: {
-    fontSize: 11,
-    color: '#6d28d9',
-    flex: 1,
-    fontWeight: '600',
-  },
-  simulatedResetBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    backgroundColor: '#7c3aed',
-    borderRadius: 8,
-  },
-  simulatedResetTxt: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  taskCard: {
-    backgroundColor: C.surfaceLowest,
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: C.outlineVariant + '99',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
-    gap: 12,
-  },
-  taskHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  taskBadge: {
-    backgroundColor: C.secondaryContainer,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  taskBadgeTxt: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: C.secondary,
-  },
-  taskTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: C.onSurface,
-  },
-  taskDesc: {
-    fontSize: 12,
-    color: C.outline,
-    lineHeight: 18,
-  },
-  permissionBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: C.surfaceContainerLow,
-    padding: 12,
-    borderRadius: 12,
-  },
-  permLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  permTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: C.onSurface,
-  },
-  permSub: {
-    fontSize: 11,
-    color: C.outline,
-  },
-  permReqBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: C.primary,
-    borderRadius: 8,
-  },
-  permReqBtnTxt: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: C.onPrimary,
-  },
-  coordsDisplayCard: {
-    backgroundColor: C.surfaceContainerLow,
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: C.surfaceContainer,
-  },
-  coordsHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 10,
-  },
-  coordsIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: C.secondaryContainer,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  coordsTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: C.onSurface,
-  },
-  coordRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: C.surfaceContainer,
-  },
-  coordField: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  coordLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: C.outline,
-  },
-  coordValue: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: C.onSurface,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-  },
-  accuracyBadge: {
-    backgroundColor: '#ecfdf5',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  accuracyValue: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#059669',
-  },
-  btnPrimary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: C.primary,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  btnPrimaryTxt: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: C.onPrimary,
-  },
-  mapLegendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingVertical: 4,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  legendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  legendCircle: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderStyle: 'dashed',
-  },
-  legendTxt: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: C.outline,
-  },
-  intelligenceSubcard: {
-    backgroundColor: C.surfaceContainerLow,
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: C.surfaceContainer,
-    gap: 8,
-  },
-  subcardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  subcardIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#ede9fe',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  subcardTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: C.onSurface,
-  },
-  subcardDesc: {
-    fontSize: 11,
-    color: C.outline,
-    lineHeight: 16,
-  },
-  addressBox: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: C.surfaceLowest,
-    padding: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  addressLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: C.outline,
-    textTransform: 'uppercase',
-  },
-  addressText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: C.onSurface,
-    marginTop: 2,
-    lineHeight: 18,
-  },
-  btnOutlineSmall: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: C.primary,
-  },
-  btnOutlineSmallTxt: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: C.primary,
-  },
-  geofenceStatusBox: {
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    gap: 10,
-  },
-  geofenceBoxInside: {
-    backgroundColor: '#f0fdf4',
-    borderColor: '#86efac',
-  },
-  geofenceBoxOutside: {
-    backgroundColor: '#f8fafc',
-    borderColor: '#cbd5e1',
-  },
-  geofenceStatusTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  geofenceTargetName: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '800',
-    color: C.onSurface,
-  },
-  statusTag: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  statusTagInside: {
-    backgroundColor: '#bbf7d0',
-  },
-  statusTagOutside: {
-    backgroundColor: '#e2e8f0',
-  },
-  statusTagTxt: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  statusTagTxtInside: {
-    color: '#15803d',
-  },
-  statusTagTxtOutside: {
-    color: '#475569',
-  },
-  geofenceMetricsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    backgroundColor: 'rgba(255, 255, 255, 0.7)',
-    borderRadius: 8,
-    paddingVertical: 8,
-  },
-  metricItem: {
-    alignItems: 'center',
-  },
-  metricLbl: {
-    fontSize: 10,
-    color: C.outline,
-    fontWeight: '600',
-  },
-  metricVal: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: C.onSurface,
-    marginTop: 2,
-  },
-  metricDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: '#cbd5e1',
-  },
-  simulationSection: {
-    marginTop: 6,
-    gap: 6,
-  },
-  simTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: C.onSurface,
-  },
-  simButtonsRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  simBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  simBtnTxt: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  trackingToggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: C.surfaceContainerLow,
-    padding: 12,
-    borderRadius: 12,
-  },
-  trackingToggleTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: C.onSurface,
-  },
-  trackingToggleSub: {
-    fontSize: 11,
-    color: C.outline,
-    marginTop: 2,
-  },
-  optConfigSection: {
-    gap: 6,
-  },
-  optConfigLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: C.onSurface,
-  },
-  optPillsRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  optPill: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 7,
-    paddingHorizontal: 4,
-    borderRadius: 8,
-    backgroundColor: C.surfaceContainerLow,
-    borderWidth: 1,
-    borderColor: C.outlineVariant,
-  },
-  optPillActive: {
-    backgroundColor: C.secondaryContainer,
-    borderColor: C.secondary,
-  },
-  optPillTxt: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: C.outline,
-    textAlign: 'center',
-  },
-  optPillTxtActive: {
-    color: C.secondary,
-    fontWeight: '800',
-  },
-  comparisonCard: {
-    backgroundColor: C.surfaceContainerLow,
-    borderRadius: 12,
-    padding: 12,
-    gap: 8,
-  },
-  compCardTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: C.onSurface,
-  },
-  compRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  compBox: {
-    flex: 1,
-    borderRadius: 8,
-    padding: 8,
-    gap: 4,
-  },
-  compBoxBad: {
-    backgroundColor: '#fef2f2',
-    borderWidth: 1,
-    borderColor: '#fecaca',
-  },
-  compBoxGood: {
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-  },
-  compBoxHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginBottom: 2,
-  },
-  compBadTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#dc2626',
-  },
-  compGoodTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#16a34a',
-  },
-  compItem: {
-    fontSize: 9.5,
-    color: '#334155',
-    lineHeight: 14,
-  },
-  progressRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  progressLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: C.onSurface,
-  },
-  progressCount: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: C.primary,
-  },
-  checklistContainer: {
-    gap: 8,
-  },
-  checklistItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: C.surfaceContainerLow,
-    padding: 10,
-    borderRadius: 10,
-  },
-  checkCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: C.surfaceLowest,
-    borderWidth: 1,
-    borderColor: C.outlineVariant,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkCircleChecked: {
-    backgroundColor: '#16a34a',
-    borderColor: '#16a34a',
-  },
-  checkNumber: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: C.outline,
-  },
-  checkText: {
-    fontSize: 12,
-    color: C.onSurface,
-    fontWeight: '600',
-    flex: 1,
-  },
-  checkTextChecked: {
-    fontWeight: '700',
-    color: '#166534',
-  },
-  tapToMark: {
-    fontSize: 10,
-    color: C.outline,
-    fontStyle: 'italic',
-  },
-});
-
+const createStyles = (C: AppThemeColors) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: C.background,
+    },
+    appBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      backgroundColor: C.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: C.border,
+      gap: 10,
+    },
+    backBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: C.surfaceAlt,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    appBarTitleWrap: {
+      flex: 1,
+    },
+    appBarTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: C.textPrimary,
+    },
+    appBarSub: {
+      fontSize: 11,
+      color: C.textSecondary,
+      marginTop: 1,
+    },
+    refreshLocBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: C.primarySoftBg,
+      borderWidth: 1,
+      borderColor: C.primarySoftBorder,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 12,
+    },
+    refreshLocBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: C.primary,
+    },
+    scrollContent: {
+      padding: 16,
+      gap: 14,
+    },
+    locationSummaryBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: C.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 12,
+      gap: 10,
+    },
+    locationSummaryLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    locationIconBox: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    locationSummaryTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: C.textPrimary,
+    },
+    locationSummarySub: {
+      fontSize: 11,
+      color: C.textSecondary,
+      marginTop: 2,
+    },
+    manualTriggerChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: C.surfaceAlt,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: C.border,
+    },
+    manualTriggerText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: C.textBrand,
+    },
+    errorCard: {
+      backgroundColor: C.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: C.error,
+      padding: 14,
+      gap: 12,
+    },
+    errorHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+    },
+    errorIconCircle: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: C.errorBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    errorTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: C.textPrimary,
+    },
+    errorDesc: {
+      fontSize: 12,
+      color: C.textSecondary,
+      lineHeight: 18,
+      marginTop: 3,
+    },
+    errorActionsRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    retryBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: C.primary,
+      paddingVertical: 11,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+    },
+    retryBtnText: {
+      color: '#ffffff',
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    manualBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: C.surfaceAlt,
+      borderWidth: 1,
+      borderColor: C.border,
+      paddingVertical: 11,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+    },
+    manualBtnText: {
+      color: C.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    skeletonContainer: {
+      gap: 12,
+    },
+    skeletonMap: {
+      height: 270,
+      borderRadius: 18,
+      backgroundColor: C.surfaceAlt,
+      borderWidth: 1,
+      borderColor: C.border,
+    },
+    skeletonSearch: {
+      height: 46,
+      borderRadius: 14,
+      backgroundColor: C.surfaceAlt,
+    },
+    skeletonCard: {
+      backgroundColor: C.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 14,
+      gap: 10,
+    },
+    skeletonTitle: {
+      height: 16,
+      width: '58%',
+      borderRadius: 8,
+      backgroundColor: C.surfaceAlt,
+    },
+    skeletonLine: {
+      height: 12,
+      width: '85%',
+      borderRadius: 6,
+      backgroundColor: C.surfaceAlt,
+    },
+    skeletonBadgesRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    skeletonBadge: {
+      height: 22,
+      width: 62,
+      borderRadius: 8,
+      backgroundColor: C.surfaceAlt,
+    },
+    skeletonBadgeWide: {
+      height: 22,
+      width: 120,
+      borderRadius: 8,
+      backgroundColor: C.surfaceAlt,
+    },
+    outsideMalangCard: {
+      backgroundColor: C.surface,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 24,
+      alignItems: 'center',
+      gap: 10,
+    },
+    outsideIconWrap: {
+      width: 68,
+      height: 68,
+      borderRadius: 34,
+      backgroundColor: C.tagYellowBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 4,
+    },
+    outsideTitle: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: C.textPrimary,
+      textAlign: 'center',
+    },
+    outsideSub: {
+      fontSize: 13,
+      color: C.textSecondary,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
+    outsideActionsRow: {
+      flexDirection: 'row',
+      width: '100%',
+      gap: 10,
+      marginTop: 8,
+    },
+    mapCard: {
+      backgroundColor: C.surface,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 10,
+      gap: 8,
+    },
+    mapLegendRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 16,
+      paddingTop: 2,
+    },
+    legendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    legendDot: {
+      width: 9,
+      height: 9,
+      borderRadius: 4.5,
+    },
+    legendText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: C.textSecondary,
+    },
+    detailCard: {
+      backgroundColor: C.surface,
+      borderRadius: 18,
+      borderWidth: 1.5,
+      borderColor: C.primary,
+      padding: 15,
+      gap: 12,
+    },
+    detailTopRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+    },
+    detailEyebrow: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: C.primary,
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+    },
+    detailTitle: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: C.textPrimary,
+      marginTop: 2,
+    },
+    detailCloseBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 10,
+      backgroundColor: C.surfaceAlt,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    badgeWrapRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 8,
+    },
+    detailInfoRows: {
+      gap: 7,
+    },
+    detailInfoRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+    },
+    detailInfoText: {
+      flex: 1,
+      fontSize: 13,
+      color: C.textSubtle,
+      lineHeight: 18,
+    },
+    detailActionsRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 2,
+    },
+    detailPrimaryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      backgroundColor: C.primary,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 12,
+    },
+    detailPrimaryBtnText: {
+      color: '#ffffff',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    detailSecondaryBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      backgroundColor: C.surfaceAlt,
+      borderWidth: 1,
+      borderColor: C.border,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+      borderRadius: 12,
+    },
+    detailSecondaryBtnText: {
+      color: C.textPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    searchBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.surface,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: C.border,
+      paddingHorizontal: 14,
+      height: 46,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: C.textPrimary,
+    },
+    chipsRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    filterChip: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: C.surface,
+      borderWidth: 1,
+      borderColor: C.border,
+    },
+    filterChipActive: {
+      backgroundColor: C.primary,
+      borderColor: C.primary,
+    },
+    filterChipText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: C.textSecondary,
+    },
+    filterChipTextActive: {
+      color: '#ffffff',
+    },
+    sectionHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: 2,
+    },
+    sectionTitle: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: C.textPrimary,
+    },
+    sectionCount: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: C.textSecondary,
+    },
+    storeCard: {
+      backgroundColor: C.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 14,
+      gap: 10,
+    },
+    storeCardSelected: {
+      borderColor: C.primary,
+      borderWidth: 1.5,
+      backgroundColor: C.primarySoftBg,
+    },
+    storeHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+    },
+    storeName: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: C.textPrimary,
+    },
+    storeAddress: {
+      fontSize: 12,
+      color: C.textSecondary,
+      lineHeight: 17,
+      marginTop: 3,
+    },
+    distancePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: C.primarySoftBg,
+      borderWidth: 1,
+      borderColor: C.primarySoftBorder,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 10,
+    },
+    distancePillText: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: C.textBrand,
+    },
+    storeFooterRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 8,
+    },
+    statusBadge: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    statusBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    hoursBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: C.surfaceAlt,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    hoursBadgeText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: C.textSecondary,
+    },
+    barcodeBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: C.primarySoftBg,
+      borderWidth: 1,
+      borderColor: C.primarySoftBorder,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    barcodeBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: C.primary,
+    },
+    emptyCard: {
+      backgroundColor: C.surface,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 28,
+      alignItems: 'center',
+      gap: 8,
+    },
+    emptyTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: C.textPrimary,
+      marginTop: 4,
+    },
+    emptySub: {
+      fontSize: 12,
+      color: C.textSecondary,
+      textAlign: 'center',
+      lineHeight: 18,
+    },
+    emptyResetBtn: {
+      marginTop: 6,
+      backgroundColor: C.primary,
+      paddingHorizontal: 16,
+      paddingVertical: 9,
+      borderRadius: 10,
+    },
+    emptyResetBtnText: {
+      color: '#ffffff',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: C.modalBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 20,
+    },
+    modalContent: {
+      width: '100%',
+      maxWidth: 420,
+      backgroundColor: C.surface,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 18,
+      gap: 14,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 12,
+    },
+    modalTitle: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: C.textPrimary,
+    },
+    modalSub: {
+      fontSize: 12,
+      color: C.textSecondary,
+      lineHeight: 17,
+      marginTop: 2,
+    },
+    districtList: {
+      gap: 8,
+    },
+    districtOption: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      backgroundColor: C.surfaceAlt,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 12,
+    },
+    districtIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: C.primarySoftBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    districtName: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: C.textPrimary,
+    },
+    districtMeta: {
+      fontSize: 11,
+      color: C.textSecondary,
+      marginTop: 1,
+    },
+    permissionGateCard: {
+      backgroundColor: C.surface,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 24,
+      alignItems: 'center',
+      gap: 12,
+      marginTop: 8,
+    },
+    permissionIconCircle: {
+      width: 72,
+      height: 72,
+      borderRadius: 36,
+      backgroundColor: C.primarySoftBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 4,
+    },
+    permissionGateTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: C.textPrimary,
+      textAlign: 'center',
+    },
+    permissionGateSub: {
+      fontSize: 13,
+      color: C.textSecondary,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
+    browserGuideBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      backgroundColor: C.primarySoftBg,
+      borderWidth: 1,
+      borderColor: C.primarySoftBorder,
+      borderRadius: 12,
+      padding: 12,
+      width: '100%',
+    },
+    browserGuideText: {
+      flex: 1,
+      fontSize: 12,
+      color: C.textBrand,
+      lineHeight: 18,
+    },
+    permissionBtnsCol: {
+      width: '100%',
+      gap: 10,
+      marginTop: 6,
+    },
+    permissionPrimaryBtn: {
+      width: '100%',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: C.primary,
+      paddingVertical: 13,
+      borderRadius: 14,
+    },
+    permissionPrimaryBtnText: {
+      color: '#ffffff',
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    permissionSecondaryBtn: {
+      width: '100%',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: C.surfaceAlt,
+      borderWidth: 1,
+      borderColor: C.border,
+      paddingVertical: 12,
+      borderRadius: 14,
+    },
+    permissionSecondaryBtnText: {
+      color: C.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    permissionLaterBtn: {
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 10,
+    },
+    permissionLaterBtnText: {
+      color: C.textSecondary,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+  });

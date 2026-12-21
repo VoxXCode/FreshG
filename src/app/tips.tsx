@@ -289,7 +289,7 @@ export default function TipsScreen() {
 
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
+      <StatusBar barStyle="dark-content" />
       <TopAppBar
         urgentCount={unreadCount}
         onOpenNotifications={handleOpenNotifications}

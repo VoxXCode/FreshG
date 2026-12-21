@@ -1,6 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
-  DEFAULT_PREFERENCES,
   preferencesStorage,
   type AppLanguage,
   type AppPreferences,
@@ -20,9 +19,10 @@ interface PreferencesContextValue {
 const PreferencesContext = createContext<PreferencesContextValue | null>(null);
 
 export function PreferencesProvider({ children }: { children: React.ReactNode }) {
-  const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
+  const initialPreferences = preferencesStorage.loadInitialSync();
+  const [preferences, setPreferences] = useState<AppPreferences>(initialPreferences);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
-  const preferencesRef = useRef<AppPreferences>(DEFAULT_PREFERENCES);
+  const preferencesRef = useRef<AppPreferences>(initialPreferences);
 
   useEffect(() => {
     let isMounted = true;
