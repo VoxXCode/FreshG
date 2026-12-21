@@ -69,7 +69,7 @@ export default function SensorScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={s.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
+      <StatusBar barStyle="dark-content" />
 
       <View style={s.appBar}>
         <TouchableOpacity style={s.backBtn} onPress={() => router.back()} activeOpacity={0.7}>

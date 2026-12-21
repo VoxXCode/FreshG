@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const PREFERENCES_STORAGE_KEY = 'freshg_app_preferences_v1';
@@ -55,6 +56,20 @@ function mergePreferences(raw: Partial<AppPreferences> | null | undefined): AppP
 }
 
 export const preferencesStorage = {
+  loadInitialSync(): AppPreferences {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const raw = window.localStorage.getItem(PREFERENCES_STORAGE_KEY);
+        if (raw) {
+          return mergePreferences(JSON.parse(raw) as Partial<AppPreferences>);
+        }
+      } catch {
+        // Ignore storage errors on restricted web contexts
+      }
+    }
+    return DEFAULT_PREFERENCES;
+  },
+
   async load(): Promise<AppPreferences> {
     try {
       const raw = await AsyncStorage.getItem(PREFERENCES_STORAGE_KEY);
@@ -71,7 +86,11 @@ export const preferencesStorage = {
 
   async save(preferences: AppPreferences): Promise<void> {
     try {
-      await AsyncStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
+      const serialized = JSON.stringify(preferences);
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(PREFERENCES_STORAGE_KEY, serialized);
+      }
+      await AsyncStorage.setItem(PREFERENCES_STORAGE_KEY, serialized);
     } catch (error) {
       console.warn('[AsyncStorage] Gagal menyimpan preferensi aplikasi:', error);
     }

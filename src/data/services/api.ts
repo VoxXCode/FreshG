@@ -6,6 +6,7 @@ import type { UserProfileDTO } from '@/data/dto/user.dto';
 import type { LoginCredentials, LoginResponseDTO } from '@/types/auth';
 import { ApiError } from '@/types/api-error';
 import { authStorage } from '@/utils/auth-storage';
+import { securityStorage } from '@/utils/security-storage';
 import { getSimulatedOffline } from '@/hooks/use-network-status';
 
 import ingredientsResponse from '@/data/server/ingredients.json';
@@ -29,6 +30,18 @@ export function getSimulatedError(): SimulatedErrorType {
 }
 
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+function getUserIdForEmail(email: string): number {
+  const normalized = email.trim().toLowerCase();
+  if (normalized === 'sari.rahmawati@email.com') {
+    return 90214;
+  }
+  let hash = 5381;
+  for (let i = 0; i < normalized.length; i++) {
+    hash = ((hash * 33) ^ normalized.charCodeAt(i)) >>> 0;
+  }
+  return 10000 + (hash % 890000);
+}
 
 const SAMPLE_JWT_TOKEN =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' +
@@ -175,12 +188,23 @@ export const api = {
       throw new ApiError('CLIENT_ERROR', 'Password terlalu pendek', 400, 'Kata sandi minimal 6 karakter.');
     }
 
-    if (email === 'sari.rahmawati@email.com' && password !== 'password123') {
-      throw new ApiError('CLIENT_ERROR', 'Kredensial salah', 401, 'Kata sandi salah. Gunakan: password123');
+    if (email === 'sari.rahmawati@email.com') {
+      const storedState = await securityStorage.load();
+      if (password !== storedState.mockPassword) {
+        throw new ApiError(
+          'CLIENT_ERROR',
+          'Kredensial salah',
+          401,
+          `Kata sandi salah. Gunakan: ${storedState.mockPassword}`
+        );
+      }
     }
 
+    const userId = getUserIdForEmail(email);
     const userData: UserProfileDTO = {
       ...userProfileResponse.data,
+      id: userId,
+      member_code: `FG-${userId}`,
       email: email,
       full_name: email === 'sari.rahmawati@email.com' ? userProfileResponse.data.full_name : email.split('@')[0],
     };
@@ -199,6 +223,89 @@ export const api = {
   getRecipes:     () => request<RecipeDTO[]>(recipesResponse, 'recipes', true),
   getGuides:      () => request<GuideDTO[]>(guidesResponse, 'guides', true),
   getUserProfile: () => request<UserProfileDTO>(userProfileResponse, 'user/profile', true),
+
+  changePassword: async (payload: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ status: 'success'; message: string }> => {
+    if (getSimulatedOffline()) {
+      throw new ApiError(
+        'OFFLINE',
+        'Tidak ada koneksi internet.',
+        undefined,
+        'Tidak ada koneksi internet. Periksa koneksi Anda dan coba lagi.'
+      );
+    }
+
+    await wait(600);
+
+    const storedState = await securityStorage.load();
+    if (payload.currentPassword !== storedState.mockPassword) {
+      throw new ApiError(
+        'CLIENT_ERROR',
+        'Password lama tidak sesuai',
+        401,
+        'Password lama yang Anda masukkan salah.'
+      );
+    }
+
+    await securityStorage.save({
+      ...storedState,
+      mockPassword: payload.newPassword,
+    });
+
+    return {
+      status: 'success',
+      message: 'Password berhasil diperbarui.',
+    };
+  },
+
+  deleteAccount: async (): Promise<{ status: 'success' }> => {
+    if (getSimulatedOffline()) {
+      throw new ApiError(
+        'OFFLINE',
+        'Tidak ada koneksi internet.',
+        undefined,
+        'Tidak ada koneksi internet. Tidak dapat menghapus akun saat offline.'
+      );
+    }
+
+    await wait(700);
+    await securityStorage.clear();
+    return { status: 'success' };
+  },
+
+  quickLogin: async (emailInput: string): Promise<LoginResponseDTO> => {
+    if (getSimulatedOffline()) {
+      throw new ApiError(
+        'OFFLINE',
+        'Tidak ada koneksi internet.',
+        undefined,
+        'Tidak ada koneksi internet. Periksa koneksi Anda dan coba lagi.'
+      );
+    }
+
+    await wait(350);
+    const email = emailInput.trim().toLowerCase() || 'sari.rahmawati@email.com';
+    const userId = getUserIdForEmail(email);
+    const userData: UserProfileDTO = {
+      ...userProfileResponse.data,
+      id: userId,
+      member_code: `FG-${userId}`,
+      email,
+      full_name:
+        email === 'sari.rahmawati@email.com'
+          ? userProfileResponse.data.full_name
+          : email.split('@')[0],
+    };
+
+    return {
+      access_token: SAMPLE_JWT_TOKEN,
+      token_type: 'Bearer',
+      expires_in: 86400,
+      user: userData,
+    };
+  },
 
   setSimulatedError,
   getSimulatedError,

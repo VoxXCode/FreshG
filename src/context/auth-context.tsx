@@ -1,8 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { authStorage } from '@/utils/auth-storage';
+import { securityStorage } from '@/utils/security-storage';
 import { api } from '@/data/services/api';
 import { toUserProfile } from '@/data/mappers/user.mapper';
-import type { AuthContextValue, LoginCredentials } from '@/types/auth';
+import type { AuthContextValue, LoginCredentials, LoginResponseDTO, LoginResult } from '@/types/auth';
 import type { UpdateUserProfileInput, UserProfile } from '@/types/user';
 import type { UserProfileDTO } from '@/data/dto/user.dto';
 
@@ -54,30 +55,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const login = async (credentials: LoginCredentials): Promise<{ success: boolean; error?: string }> => {
+  const finalizeSession = useCallback(async (response: LoginResponseDTO) => {
+    const accessToken = response.access_token;
+    const userDTO = response.user;
+
+    await authStorage.setAccessToken(accessToken);
+    await authStorage.setStoredUser(userDTO);
+
+    const secState = await securityStorage.load();
+    await securityStorage.save({
+      ...secState,
+      quickLoginEmail: userDTO.email,
+    });
+
+    setToken(accessToken);
+    setRawUser(userDTO);
+    setUser(toUserProfile(userDTO));
+  }, []);
+
+  const login = async (credentials: LoginCredentials): Promise<LoginResult> => {
     try {
       console.log('[Auth] [2] Mengirim kredensial ke API Login...');
       const response = await api.login(credentials);
 
-      const accessToken = response.access_token;
-      const userDTO = response.user;
-
       console.log('[Auth] [3] Token diterima dari API. Menyimpan ke SecureStore...');
-      await authStorage.setAccessToken(accessToken);
-      await authStorage.setStoredUser(userDTO);
+      await finalizeSession(response);
       console.log('[Auth] [4] Token berhasil disimpan di SecureStore.');
-
-      setToken(accessToken);
-      setRawUser(userDTO);
-      setUser(toUserProfile(userDTO));
 
       return { success: true };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Terjadi kesalahan saat login.';
-      console.error('[Auth] Login gagal:', message);
+      console.warn('[Auth] Login gagal:', message);
       return { success: false, error: message };
     }
   };
+
+  const loginWithQuickAccess = useCallback(async (): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const secState = await securityStorage.load();
+      const response = await api.quickLogin(secState.quickLoginEmail);
+      await finalizeSession(response);
+      return { success: true };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Gagal login cepat.';
+      return { success: false, error: message };
+    }
+  }, [finalizeSession]);
 
   const logout = async (): Promise<void> => {
     try {
@@ -131,6 +154,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isAuthenticated: Boolean(token),
     isLoading,
     login,
+    loginWithQuickAccess,
     logout,
     updateProfile,
   };

@@ -1,33 +1,28 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, type ComponentProps } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Keyboard, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Tabs, useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-
-const C = {
-  primary:          '#16a34a',
-  surfaceLowest:    '#ffffff',
-  outlineVariant:   '#e2e8f0',
-  onSurfaceVariant: '#94a3b8',
-  onSurfaceActive:  '#16a34a',
-};
+import { useAppTheme } from '@/context/theme-context';
+import { useAppTranslation } from '@/constants/translations';
 
 type TabDef = {
   name: string;
-  label: string;
+  labelKey: 'home' | 'stok' | 'belanja' | 'profile';
   renderIcon: (focused: boolean, color: string) => React.ReactNode;
 };
 
 const LEFT_TABS: TabDef[] = [
   {
     name: 'index',
-    label: 'Home',
+    labelKey: 'home',
     renderIcon: (focused, color) => (
       <Ionicons name={focused ? 'home' : 'home-outline'} size={23} color={color} />
     ),
   },
   {
     name: 'stok',
-    label: 'Stok',
+    labelKey: 'stok',
     renderIcon: (focused, color) => (
       <MaterialCommunityIcons
         name={focused ? 'fridge' : 'fridge-outline'}
@@ -41,7 +36,7 @@ const LEFT_TABS: TabDef[] = [
 const RIGHT_TABS: TabDef[] = [
   {
     name: 'todo',
-    label: 'Belanja',
+    labelKey: 'belanja',
     renderIcon: (focused, color) => (
       <Ionicons
         name={focused ? 'clipboard' : 'clipboard-outline'}
@@ -52,7 +47,7 @@ const RIGHT_TABS: TabDef[] = [
   },
   {
     name: 'profile',
-    label: 'Profile',
+    labelKey: 'profile',
     renderIcon: (focused, color) => (
       <Ionicons
         name={focused ? 'person' : 'person-outline'}
@@ -63,29 +58,40 @@ const RIGHT_TABS: TabDef[] = [
   },
 ];
 
-type TabBarProps = { state: any; navigation: any };
+type TabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
 
 const TabBarButton = React.memo(function TabBarButton({
   tabDef,
+  routeKey,
+  label,
   focused,
-  navigation,
+  emitter,
+  navigateToTab,
+  activeColor,
+  inactiveColor,
 }: {
   tabDef: TabDef;
+  routeKey?: string;
+  label: string;
   focused: boolean;
-  navigation: any;
+  emitter: TabBarProps['emitter'];
+  navigateToTab: TabBarProps['navigateToTab'];
+  activeColor: string;
+  inactiveColor: string;
 }) {
-  const color = focused ? C.onSurfaceActive : C.onSurfaceVariant;
+  const color = focused ? activeColor : inactiveColor;
 
   const onPress = useCallback(() => {
-    const event = navigation.emit({
+    const target = routeKey ?? tabDef.name;
+    const event = emitter.emit({
       type: 'tabPress',
-      target: tabDef.name,
+      target,
       canPreventDefault: true,
     });
-    if (!focused && !event.defaultPrevented) {
-      navigation.navigate(tabDef.name);
+    if (!focused && !event.defaultPrevented && routeKey) {
+      navigateToTab(routeKey);
     }
-  }, [focused, navigation, tabDef.name]);
+  }, [focused, emitter, navigateToTab, routeKey, tabDef.name]);
 
   return (
     <TouchableOpacity
@@ -97,14 +103,21 @@ const TabBarButton = React.memo(function TabBarButton({
     >
       {tabDef.renderIcon(focused, color)}
       <Text style={[s.label, { color, fontWeight: focused ? '700' : '500' }]}>
-        {tabDef.label}
+        {label}
       </Text>
     </TouchableOpacity>
   );
 });
 
-const BottomTabBar = React.memo(function BottomTabBar({ state, navigation }: TabBarProps) {
+const BottomTabBar = React.memo(function BottomTabBar({
+  state,
+  emitter,
+  navigateToTab,
+}: TabBarProps) {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const { t } = useAppTranslation();
   const [isKeyboardVisible, setKeyboardVisible] = useState(false);
   const [anim] = useState(() => new Animated.Value(1));
 
@@ -137,15 +150,16 @@ const BottomTabBar = React.memo(function BottomTabBar({ state, navigation }: Tab
   }, [anim]);
 
   const handleOpenScan = useCallback(() => {
-    navigation.navigate('scan');
-  }, [navigation]);
+    router.push('/scan');
+  }, [router]);
 
   const currentRouteName = state.routes[state.index]?.name;
   if (
     currentRouteName === 'login' ||
     currentRouteName === 'scan' ||
     currentRouteName === 'notifikasi' ||
-    currentRouteName === 'setting-notifikasi'
+    currentRouteName === 'setting-notifikasi' ||
+    currentRouteName === 'password-security'
   ) {
     return null;
   }
@@ -157,6 +171,8 @@ const BottomTabBar = React.memo(function BottomTabBar({ state, navigation }: Tab
       style={[
         s.wrapper,
         {
+          backgroundColor: colors.tabBarBg,
+          borderTopColor: colors.tabBarBorder,
           paddingBottom: bottomInset,
           opacity: anim,
           transform: [
@@ -173,39 +189,58 @@ const BottomTabBar = React.memo(function BottomTabBar({ state, navigation }: Tab
     >
       <View style={s.container}>
         <View style={s.tabGroup}>
-          {LEFT_TABS.map(tabDef => (
-            <TabBarButton
-              key={tabDef.name}
-              tabDef={tabDef}
-              focused={currentRouteName === tabDef.name}
-              navigation={navigation}
-            />
-          ))}
+          {LEFT_TABS.map((tabDef) => {
+            const route = state.routes.find((r) => r.name === tabDef.name);
+            return (
+              <TabBarButton
+                key={tabDef.name}
+                tabDef={tabDef}
+                routeKey={route?.key}
+                label={t.tabs[tabDef.labelKey]}
+                focused={currentRouteName === tabDef.name}
+                emitter={emitter}
+                navigateToTab={navigateToTab}
+                activeColor={colors.tabActive}
+                inactiveColor={colors.tabInactive}
+              />
+            );
+          })}
         </View>
 
         <View style={s.fabWrapper}>
           <TouchableOpacity
-            style={s.fabOuter}
+            style={[
+              s.fabOuter,
+              { backgroundColor: colors.fabRing, borderColor: colors.fabRing },
+            ]}
             activeOpacity={0.85}
             onPress={handleOpenScan}
             accessibilityRole="button"
-            accessibilityLabel="Scan Kamera"
+            accessibilityLabel={t.tabs.scanCamera}
           >
-            <View style={s.fabInner}>
+            <View style={[s.fabInner, { backgroundColor: colors.primary }]}>
               <MaterialCommunityIcons name="camera" size={24} color="#ffffff" />
             </View>
           </TouchableOpacity>
         </View>
 
         <View style={s.tabGroup}>
-          {RIGHT_TABS.map(tabDef => (
-            <TabBarButton
-              key={tabDef.name}
-              tabDef={tabDef}
-              focused={currentRouteName === tabDef.name}
-              navigation={navigation}
-            />
-          ))}
+          {RIGHT_TABS.map((tabDef) => {
+            const route = state.routes.find((r) => r.name === tabDef.name);
+            return (
+              <TabBarButton
+                key={tabDef.name}
+                tabDef={tabDef}
+                routeKey={route?.key}
+                label={t.tabs[tabDef.labelKey]}
+                focused={currentRouteName === tabDef.name}
+                emitter={emitter}
+                navigateToTab={navigateToTab}
+                activeColor={colors.tabActive}
+                inactiveColor={colors.tabInactive}
+              />
+            );
+          })}
         </View>
       </View>
     </Animated.View>
@@ -220,9 +255,7 @@ const s = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: C.surfaceLowest,
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.05,
@@ -264,7 +297,6 @@ const s = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: 29,
-    backgroundColor: '#ffffff',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000000',
@@ -273,13 +305,11 @@ const s = StyleSheet.create({
     shadowRadius: 4,
     elevation: 6,
     borderWidth: 2,
-    borderColor: '#ffffff',
   },
   fabInner: {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: '#16a34a',
     alignItems: 'center',
     justifyContent: 'center',
   },

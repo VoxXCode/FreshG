@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -19,7 +19,8 @@ import { Feather, MaterialIcons, MaterialCommunityIcons } from '@expo/vector-ico
 import { BottomTabInset } from '@/constants/theme';
 import { useUserProfile } from '@/hooks/use-user-profile';
 import { useAuth } from '@/hooks/use-auth';
-import { usePreferences } from '@/context/preferences-context';
+import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
+import { useAppTranslation } from '@/constants/translations';
 import { DEFAULT_AVATAR_URL } from '@/types/user';
 import { LoadingStateView, ErrorStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
@@ -39,11 +40,9 @@ export default function ProfileScreen() {
   const router = useRouter();
   const { user: authUser, updateProfile, logout } = useAuth();
   const { data: apiUser, loading, isRetrying, error, refetch } = useUserProfile();
-  const {
-    preferences: { isDark, language: selectedLanguage },
-    setIsDark,
-    setLanguage: setSelectedLanguage,
-  } = usePreferences();
+  const { isDark, colors, toggleTheme } = useAppTheme();
+  const { language: selectedLanguage, toggleLanguage, t } = useAppTranslation();
+  const s = useMemo(() => createStyles(colors), [colors]);
   const user = authUser ?? apiUser;
 
   const [showSimModal, setShowSimModal] = useState(false);
@@ -80,16 +79,16 @@ export default function ProfileScreen() {
     };
 
     if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined' && window.confirm('Apakah Anda yakin ingin keluar dari akun?')) {
+      if (typeof window !== 'undefined' && window.confirm(t.profile.logoutWebConfirm)) {
         void performLogout();
       }
     } else {
       Alert.alert(
-        'Konfirmasi Keluar',
-        'Apakah Anda yakin ingin keluar dari akun? Sesi login Anda akan diakhiri.',
+        t.profile.logoutTitle,
+        t.profile.logoutConfirm,
         [
-          { text: 'Batal', style: 'cancel' },
-          { text: 'Keluar', style: 'destructive', onPress: () => void performLogout() },
+          { text: t.common.cancel, style: 'cancel' },
+          { text: t.profile.logOut, style: 'destructive', onPress: () => void performLogout() },
         ]
       );
     }
@@ -124,7 +123,7 @@ export default function ProfileScreen() {
 
   const handleSaveProfile = async () => {
     if (!editName.trim()) {
-      Alert.alert('Nama Kosong', 'Silakan masukkan nama pengguna.');
+      Alert.alert(t.profile.emptyNameTitle, t.profile.emptyNameMsg);
       return;
     }
 
@@ -143,11 +142,11 @@ export default function ProfileScreen() {
 
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" backgroundColor="#f8fafc" />
+      <StatusBar barStyle={colors.statusBarStyle} />
       <SafeAreaView edges={['top']} style={s.topSafeArea} />
 
       <View style={s.headerContainer}>
-        <Text style={s.headerTitle}>Profile</Text>
+        <Text style={s.headerTitle}>{t.profile.title}</Text>
       </View>
 
       <OfflineBanner onRetryAll={refetch} />
@@ -160,7 +159,7 @@ export default function ProfileScreen() {
           style={s.profileCard}
           activeOpacity={0.82}
           onPress={openEditProfile}
-          accessibilityLabel="Edit Profil Pengguna"
+          accessibilityLabel={t.profile.manageProfile}
         >
           <Image
             source={{ uri: avatarUrl }}
@@ -176,12 +175,12 @@ export default function ProfileScreen() {
             </Text>
           </View>
           <View style={s.editBadge}>
-            <Feather name="edit-2" size={14} color="#064e3b" />
+            <Feather name="edit-2" size={14} color={colors.textBrand} />
           </View>
         </TouchableOpacity>
 
         <View style={s.section}>
-          <Text style={s.sectionTitle}>Account</Text>
+          <Text style={s.sectionTitle}>{t.profile.accountSection}</Text>
           <View style={s.groupCard}>
             <TouchableOpacity
               style={s.itemRow}
@@ -189,25 +188,30 @@ export default function ProfileScreen() {
               onPress={openEditProfile}
             >
               <View style={s.itemLeft}>
-                <Feather name="user" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Manage Profile</Text>
+                <Feather name="user" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.manageProfile}</Text>
               </View>
-              <Feather name="chevron-right" size={18} color="#cbd5e1" />
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
             <View style={s.divider} />
 
-            <TouchableOpacity
-              style={s.itemRow}
-              activeOpacity={0.7}
-              onPress={() => Alert.alert('Password & Security', 'Sistem keamanan akun Anda terenkripsi dengan aman via SecureStore.')}
+            <Pressable
+              style={({ pressed }) => [
+                s.itemRow,
+                pressed && { opacity: 0.72, backgroundColor: colors.surfaceAlt },
+              ]}
+              android_ripple={{ color: colors.borderLight }}
+              onPress={() => router.push('/password-security')}
+              accessibilityRole="button"
+              accessibilityLabel={t.profile.passwordSecurity}
             >
               <View style={s.itemLeft}>
-                <Feather name="lock" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Password & Security</Text>
+                <Feather name="lock" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.passwordSecurity}</Text>
               </View>
-              <Feather name="chevron-right" size={18} color="#cbd5e1" />
-            </TouchableOpacity>
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </Pressable>
 
             <View style={s.divider} />
 
@@ -217,10 +221,10 @@ export default function ProfileScreen() {
               onPress={() => router.push('/setting-notifikasi')}
             >
               <View style={s.itemLeft}>
-                <Feather name="bell" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Notifications</Text>
+                <Feather name="bell" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.notifications}</Text>
               </View>
-              <Feather name="chevron-right" size={18} color="#cbd5e1" />
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
             <View style={s.divider} />
@@ -228,22 +232,22 @@ export default function ProfileScreen() {
             <TouchableOpacity
               style={s.itemRow}
               activeOpacity={0.7}
-              onPress={() => setSelectedLanguage(prev => prev === 'English' ? 'Indonesia' : 'English')}
+              onPress={toggleLanguage}
             >
               <View style={s.itemLeft}>
-                <Feather name="globe" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Language</Text>
+                <Feather name="globe" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.language}</Text>
               </View>
               <View style={s.itemRight}>
                 <Text style={s.itemValueText}>{selectedLanguage}</Text>
-                <Feather name="chevron-right" size={18} color="#cbd5e1" />
+                <Feather name="chevron-right" size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
           </View>
         </View>
 
         <View style={s.section}>
-          <Text style={s.sectionTitle}>Preferences</Text>
+          <Text style={s.sectionTitle}>{t.profile.preferencesSection}</Text>
           <View style={s.groupCard}>
             <TouchableOpacity
               style={s.itemRow}
@@ -251,10 +255,10 @@ export default function ProfileScreen() {
               onPress={() => setShowAboutModal(true)}
             >
               <View style={s.itemLeft}>
-                <Feather name="info" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>About Us</Text>
+                <Feather name="info" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.aboutUs}</Text>
               </View>
-              <Feather name="chevron-right" size={18} color="#cbd5e1" />
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
             <View style={s.divider} />
@@ -262,15 +266,16 @@ export default function ProfileScreen() {
             <TouchableOpacity
               style={s.itemRow}
               activeOpacity={0.7}
-              onPress={() => setIsDark(prev => !prev)}
+              onPress={toggleTheme}
+              accessibilityLabel={t.profile.theme}
             >
               <View style={s.itemLeft}>
-                <Feather name="moon" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Theme</Text>
+                <Feather name={isDark ? 'moon' : 'sun'} size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.theme}</Text>
               </View>
               <View style={s.itemRight}>
-                <Text style={s.itemValueText}>{isDark ? 'Dark' : 'Light'}</Text>
-                <Feather name="chevron-right" size={18} color="#cbd5e1" />
+                <Text style={s.itemValueText}>{isDark ? t.profile.themeDark : t.profile.themeLight}</Text>
+                <Feather name="chevron-right" size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
 
@@ -282,29 +287,29 @@ export default function ProfileScreen() {
               onPress={() => router.push('/lokasi')}
             >
               <View style={s.itemLeft}>
-                <Feather name="map-pin" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Lokasi</Text>
+                <Feather name="map-pin" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.location}</Text>
               </View>
               <View style={s.itemRight}>
-                <Feather name="chevron-right" size={18} color="#cbd5e1" />
+                <Feather name="chevron-right" size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
           </View>
         </View>
 
         <View style={s.section}>
-          <Text style={s.sectionTitle}>Support</Text>
+          <Text style={s.sectionTitle}>{t.profile.supportSection}</Text>
           <View style={s.groupCard}>
             <TouchableOpacity
               style={s.itemRow}
               activeOpacity={0.7}
-              onPress={() => Alert.alert('Pusat Bantuan FreshG', 'Hubungi tim bantuan kami via email support@freshg.app atau kunjungi dokumentasi integrasi.')}
+              onPress={() => Alert.alert(t.profile.helpCenter, t.profile.helpCenterMsg)}
             >
               <View style={s.itemLeft}>
-                <Feather name="help-circle" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Help Center</Text>
+                <Feather name="help-circle" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.helpCenter}</Text>
               </View>
-              <Feather name="chevron-right" size={18} color="#cbd5e1" />
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
             <View style={s.divider} />
@@ -315,11 +320,11 @@ export default function ProfileScreen() {
               onPress={() => router.push('/sensor')}
             >
               <View style={s.itemLeft}>
-                <Feather name="cpu" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Sensor Perangkat</Text>
+                <Feather name="cpu" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.deviceSensors}</Text>
               </View>
               <View style={s.itemRight}>
-                <Feather name="chevron-right" size={18} color="#cbd5e1" />
+                <Feather name="chevron-right" size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
 
@@ -331,11 +336,11 @@ export default function ProfileScreen() {
               onPress={() => setShowSimModal(true)}
             >
               <View style={s.itemLeft}>
-                <Feather name="sliders" size={19} color="#334155" style={s.itemIcon} />
-                <Text style={s.itemLabel}>Simulasi</Text>
+                <Feather name="sliders" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>{t.profile.simulation}</Text>
               </View>
               <View style={s.itemRight}>
-                <Feather name="chevron-right" size={18} color="#cbd5e1" />
+                <Feather name="chevron-right" size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
 
@@ -347,15 +352,15 @@ export default function ProfileScreen() {
               onPress={handleLogout}
             >
               <View style={s.itemLeft}>
-                <Feather name="log-out" size={19} color="#ef4444" style={s.itemIcon} />
-                <Text style={[s.itemLabel, { color: '#ef4444', fontWeight: '700' }]}>Log Out</Text>
+                <Feather name="log-out" size={19} color={colors.accentRed} style={s.itemIcon} />
+                <Text style={[s.itemLabel, { color: colors.accentRed, fontWeight: '700' }]}>{t.profile.logOut}</Text>
               </View>
-              <Feather name="chevron-right" size={18} color="#cbd5e1" />
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
         </View>
 
-        <Text style={s.buildFooterText}>FreshG App Version 2.4.1 (Build 2024.11)</Text>
+        <Text style={s.buildFooterText}>{t.profile.footerVersion}</Text>
       </ScrollView>
 
       <Modal
@@ -368,25 +373,25 @@ export default function ProfileScreen() {
           <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
             <View style={s.modalHeader}>
               <View style={s.modalHeaderTitleRow}>
-                <MaterialIcons name="science" size={22} color="#064e3b" />
-                <Text style={s.modalTitle}>Simulasi API & Jaringan</Text>
+                <MaterialIcons name="science" size={22} color={colors.textBrand} />
+                <Text style={s.modalTitle}>{t.profile.simModalTitle}</Text>
               </View>
               <TouchableOpacity onPress={() => setShowSimModal(false)}>
-                <Feather name="x" size={20} color="#64748b" />
+                <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
             <Text style={s.modalSubtext}>
-              Pilih skenario respon server untuk menguji error handling, timeout, dan mode offline pada aplikasi:
+              {t.profile.simModalSub}
             </Text>
 
             <View style={s.simList}>
               {[
-                { id: 'normal', label: 'Normal (200 OK)', desc: 'Request berhasil dan data termuat normal' },
-                { id: 'offline', label: 'Mode Offline', desc: 'Uji respon saat koneksi internet terputus' },
-                { id: '500', label: 'Server Error 500', desc: 'Uji respon HTTP 500 & penanganan crash' },
-                { id: 'timeout', label: 'Timeout Request', desc: 'Uji batas waktu 10 detik & pembatalan' },
-                { id: 'empty', label: 'Data Kosong []', desc: 'Uji respon array kosong dari server' },
+                { id: 'normal', ...t.profile.simOptions.normal },
+                { id: 'offline', ...t.profile.simOptions.offline },
+                { id: '500', ...t.profile.simOptions.err500 },
+                { id: 'timeout', ...t.profile.simOptions.timeout },
+                { id: 'empty', ...t.profile.simOptions.empty },
               ].map(opt => (
                 <TouchableOpacity
                   key={opt.id}
@@ -405,7 +410,7 @@ export default function ProfileScreen() {
                   <MaterialIcons
                     name={activeSim === opt.id ? 'radio-button-checked' : 'radio-button-unchecked'}
                     size={22}
-                    color={activeSim === opt.id ? '#064e3b' : '#cbd5e1'}
+                    color={activeSim === opt.id ? colors.textBrand : colors.textMuted}
                   />
                 </TouchableOpacity>
               ))}
@@ -424,19 +429,19 @@ export default function ProfileScreen() {
           <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
             <View style={s.modalHeader}>
               <View style={s.modalHeaderTitleRow}>
-                <MaterialCommunityIcons name="leaf" size={22} color="#064e3b" />
-                <Text style={s.modalTitle}>Tentang FreshG</Text>
+                <MaterialCommunityIcons name="leaf" size={22} color={colors.textBrand} />
+                <Text style={s.modalTitle}>{t.profile.aboutModalTitle}</Text>
               </View>
               <TouchableOpacity onPress={() => setShowAboutModal(false)}>
-                <Feather name="x" size={20} color="#64748b" />
+                <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
             <Text style={s.aboutText}>
-              FreshG adalah aplikasi pintar manajemen persediaan kulkas, perencanaan belanja segar, dan pencegahan food waste berbasis Expo React Native.
+              {t.profile.aboutParagraph1}
             </Text>
             <Text style={[s.aboutText, { marginTop: 10 }]}>
-              Dikembangkan dengan integrasi REST API asinkron, sensor akselerometer & kamera, layanan berbasis lokasi (LBS), serta notifikasi pintar.
+              {t.profile.aboutParagraph2}
             </Text>
           </Pressable>
         </Pressable>
@@ -452,44 +457,44 @@ export default function ProfileScreen() {
           <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
             <View style={s.modalHeader}>
               <View style={s.modalHeaderTitleRow}>
-                <Feather name="user" size={20} color="#064e3b" />
-                <Text style={s.modalTitle}>Kelola Profil</Text>
+                <Feather name="user" size={20} color={colors.textBrand} />
+                <Text style={s.modalTitle}>{t.profile.editProfileTitle}</Text>
               </View>
               <TouchableOpacity onPress={() => setShowEditProfileModal(false)}>
-                <Feather name="x" size={20} color="#64748b" />
+                <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
             <Text style={s.modalSubtext}>
-              Perubahan pada profil disimpan ke global state dan otomatis tersinkron ke Home, Profile, dan Settings.
+              {t.profile.editProfileSub}
             </Text>
 
             <View style={s.formGroup}>
-              <Text style={s.inputLabel}>Nama Lengkap</Text>
+              <Text style={s.inputLabel}>{t.profile.fullNameLabel}</Text>
               <TextInput
                 style={s.textInput}
                 value={editName}
                 onChangeText={setEditName}
-                placeholder="Masukkan nama lengkap"
-                placeholderTextColor="#94a3b8"
+                placeholder={t.profile.fullNamePlaceholder}
+                placeholderTextColor={colors.textMuted}
               />
             </View>
 
             <View style={s.formGroup}>
-              <Text style={s.inputLabel}>Email</Text>
+              <Text style={s.inputLabel}>{t.profile.emailLabel}</Text>
               <TextInput
                 style={s.textInput}
                 value={editEmail}
                 onChangeText={setEditEmail}
-                placeholder="Masukkan email"
-                placeholderTextColor="#94a3b8"
+                placeholder={t.profile.emailPlaceholder}
+                placeholderTextColor={colors.textMuted}
                 keyboardType="email-address"
                 autoCapitalize="none"
               />
             </View>
 
             <View style={s.formGroup}>
-              <Text style={s.inputLabel}>Pilih Foto Profil</Text>
+              <Text style={s.inputLabel}>{t.profile.chooseAvatarLabel}</Text>
               <View style={s.avatarPresetRow}>
                 {AVATAR_PRESETS.map((presetUrl, idx) => {
                   const isSelected = editAvatarUrl === presetUrl;
@@ -513,8 +518,8 @@ export default function ProfileScreen() {
                 style={[s.textInput, { marginTop: 8 }]}
                 value={editAvatarUrl}
                 onChangeText={setEditAvatarUrl}
-                placeholder="Atau tempel URL foto profil"
-                placeholderTextColor="#94a3b8"
+                placeholder={t.profile.avatarUrlPlaceholder}
+                placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
               />
             </View>
@@ -525,7 +530,7 @@ export default function ProfileScreen() {
                 onPress={() => setShowEditProfileModal(false)}
                 disabled={isSavingProfile}
               >
-                <Text style={s.cancelBtnText}>Batal</Text>
+                <Text style={s.cancelBtnText}>{t.common.cancel}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={s.saveBtn}
@@ -533,7 +538,7 @@ export default function ProfileScreen() {
                 disabled={isSavingProfile}
               >
                 <Text style={s.saveBtnText}>
-                  {isSavingProfile ? 'Menyimpan...' : 'Simpan'}
+                  {isSavingProfile ? t.common.saving : t.common.save}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -544,303 +549,305 @@ export default function ProfileScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#f8fafc',
-  },
-  centerContent: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  topSafeArea: {
-    backgroundColor: '#f8fafc',
-  },
+function createStyles(C: AppThemeColors) {
+  return StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: C.background,
+    },
+    centerContent: {
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    topSafeArea: {
+      backgroundColor: C.background,
+    },
 
-  headerContainer: {
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'web' ? 32 : Platform.OS === 'android' ? 24 : 18,
-    paddingBottom: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f8fafc',
-  },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0f172a',
-    letterSpacing: -0.3,
-  },
+    headerContainer: {
+      paddingHorizontal: 16,
+      paddingTop: Platform.OS === 'web' ? 32 : Platform.OS === 'android' ? 24 : 18,
+      paddingBottom: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.background,
+    },
+    headerTitle: {
+      fontSize: 20,
+      fontWeight: '800',
+      color: C.textPrimary,
+      letterSpacing: -0.3,
+    },
 
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    gap: 18,
-  },
+    scrollContent: {
+      paddingHorizontal: 16,
+      paddingTop: 4,
+      gap: 18,
+    },
 
-  profileCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    paddingVertical: 18,
-    paddingHorizontal: 18,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1.5,
-  },
-  avatar: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#e2e8f0',
-  },
-  profileTextCol: {
-    marginLeft: 16,
-    flex: 1,
-    justifyContent: 'center',
-    gap: 4,
-  },
-  editBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  userName: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0f172a',
-    letterSpacing: -0.3,
-  },
-  userEmail: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#94a3b8',
-  },
+    profileCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.surface,
+      borderRadius: 22,
+      paddingVertical: 18,
+      paddingHorizontal: 18,
+      borderWidth: 1,
+      borderColor: C.borderLight,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.04,
+      shadowRadius: 6,
+      elevation: 1.5,
+    },
+    avatar: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      backgroundColor: C.border,
+    },
+    profileTextCol: {
+      marginLeft: 16,
+      flex: 1,
+      justifyContent: 'center',
+      gap: 4,
+    },
+    editBadge: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: C.primarySoftBg,
+      borderWidth: 1,
+      borderColor: C.primarySoftBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    userName: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: C.textPrimary,
+      letterSpacing: -0.3,
+    },
+    userEmail: {
+      fontSize: 13,
+      fontWeight: '500',
+      color: C.textMuted,
+    },
 
-  section: {
-    gap: 8,
-  },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#94a3b8',
-    letterSpacing: 0.2,
-    paddingLeft: 4,
-  },
-  groupCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    paddingVertical: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1.5,
-  },
+    section: {
+      gap: 8,
+    },
+    sectionTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: C.textMuted,
+      letterSpacing: 0.2,
+      paddingLeft: 4,
+    },
+    groupCard: {
+      backgroundColor: C.surface,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: C.borderLight,
+      paddingVertical: 4,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.04,
+      shadowRadius: 6,
+      elevation: 1.5,
+    },
 
-  itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-  },
-  itemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    flex: 1,
-  },
-  itemIcon: {
-    width: 22,
-    textAlign: 'center',
-  },
-  itemLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#1e293b',
-  },
-  itemRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  itemValueText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#94a3b8',
-  },
-  divider: {
-    height: 1,
-    backgroundColor: '#f8fafc',
-    marginHorizontal: 16,
-  },
+    itemRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 14,
+      paddingHorizontal: 16,
+    },
+    itemLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
+      flex: 1,
+    },
+    itemIcon: {
+      width: 22,
+      textAlign: 'center',
+    },
+    itemLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: C.textHeading,
+    },
+    itemRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    itemValueText: {
+      fontSize: 13,
+      fontWeight: '500',
+      color: C.textMuted,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: C.borderLight,
+      marginHorizontal: 16,
+    },
 
-  buildFooterText: {
-    textAlign: 'center',
-    fontSize: 11,
-    color: '#cbd5e1',
-    fontWeight: '500',
-    marginTop: 8,
-    marginBottom: 4,
-  },
+    buildFooterText: {
+      textAlign: 'center',
+      fontSize: 11,
+      color: C.textMuted,
+      fontWeight: '500',
+      marginTop: 8,
+      marginBottom: 4,
+    },
 
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  modalHeaderTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  modalSubtext: {
-    fontSize: 12,
-    color: '#64748b',
-    lineHeight: 18,
-    marginBottom: 14,
-  },
-  simList: {
-    gap: 8,
-  },
-  simOptionItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
-    gap: 10,
-  },
-  simOptionItemActive: {
-    borderColor: '#064e3b',
-    backgroundColor: '#f0fdf4',
-  },
-  simOptionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1e293b',
-  },
-  simOptionTitleActive: {
-    color: '#064e3b',
-  },
-  simOptionDesc: {
-    fontSize: 11,
-    color: '#64748b',
-    marginTop: 2,
-  },
-  aboutText: {
-    fontSize: 13,
-    color: '#475569',
-    lineHeight: 20,
-  },
-  formGroup: {
-    marginBottom: 12,
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
-    marginBottom: 6,
-  },
-  textInput: {
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
-    color: '#0f172a',
-  },
-  avatarPresetRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  avatarPresetBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    padding: 2,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    overflow: 'hidden',
-  },
-  avatarPresetBtnActive: {
-    borderColor: '#16a34a',
-  },
-  avatarPresetImg: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 22,
-  },
-  modalActionsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 8,
-  },
-  cancelBtn: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: '#f1f5f9',
-    alignItems: 'center',
-  },
-  cancelBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  saveBtn: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: '#16a34a',
-    alignItems: 'center',
-  },
-  saveBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-});
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: C.modalBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 20,
+    },
+    modalCard: {
+      width: '100%',
+      maxWidth: 420,
+      backgroundColor: C.surface,
+      borderRadius: 24,
+      padding: 20,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.15,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 14,
+    },
+    modalHeaderTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    modalTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: C.textPrimary,
+    },
+    modalSubtext: {
+      fontSize: 12,
+      color: C.textSecondary,
+      lineHeight: 18,
+      marginBottom: 14,
+    },
+    simList: {
+      gap: 8,
+    },
+    simOptionItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.surfaceMuted,
+      gap: 10,
+    },
+    simOptionItemActive: {
+      borderColor: C.primary,
+      backgroundColor: C.primarySoftBg,
+    },
+    simOptionTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: C.textHeading,
+    },
+    simOptionTitleActive: {
+      color: C.textBrand,
+    },
+    simOptionDesc: {
+      fontSize: 11,
+      color: C.textSecondary,
+      marginTop: 2,
+    },
+    aboutText: {
+      fontSize: 13,
+      color: C.textSubtle,
+      lineHeight: 20,
+    },
+    formGroup: {
+      marginBottom: 12,
+    },
+    inputLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: C.textSubtle,
+      marginBottom: 6,
+    },
+    textInput: {
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.surfaceMuted,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 13,
+      color: C.textPrimary,
+    },
+    avatarPresetRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    avatarPresetBtn: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      padding: 2,
+      borderWidth: 2,
+      borderColor: 'transparent',
+      overflow: 'hidden',
+    },
+    avatarPresetBtnActive: {
+      borderColor: C.primary,
+    },
+    avatarPresetImg: {
+      width: '100%',
+      height: '100%',
+      borderRadius: 22,
+    },
+    modalActionsRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 8,
+    },
+    cancelBtn: {
+      flex: 1,
+      paddingVertical: 11,
+      borderRadius: 12,
+      backgroundColor: C.surfaceAlt,
+      alignItems: 'center',
+    },
+    cancelBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: C.textSubtle,
+    },
+    saveBtn: {
+      flex: 1,
+      paddingVertical: 11,
+      borderRadius: 12,
+      backgroundColor: C.primary,
+      alignItems: 'center',
+    },
+    saveBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: '#ffffff',
+    },
+  });
+}

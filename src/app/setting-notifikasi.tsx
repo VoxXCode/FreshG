@@ -19,12 +19,14 @@ import { BottomTabInset } from '@/constants/theme';
 import { useAuth } from '@/hooks/use-auth';
 import { usePreferences } from '@/context/preferences-context';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
+import { useAppTranslation } from '@/constants/translations';
 import { DEFAULT_AVATAR_URL } from '@/types/user';
 
 export default function SettingNotifikasiScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { expoPushToken, sendTestNotification } = usePushNotifications();
+  const { t } = useAppTranslation();
   const {
     preferences: { notifications },
     setNotificationSetting,
@@ -84,48 +86,48 @@ export default function SettingNotifikasiScreen() {
     {
       id: 'general',
       icon: 'bell-outline',
-      title: 'Notifikasi Umum',
-      subtitle: 'Terima informasi penting dan pembaruan sistem aplikasi',
+      title: t.settings.items.general.title,
+      subtitle: t.settings.items.general.subtitle,
       value: generalNotif,
       setter: (val: boolean) => setNotificationSetting('generalNotif', val),
     },
     {
       id: 'sound',
       icon: 'volume-high',
-      title: 'Suara Notifikasi',
-      subtitle: 'Bunyikan nada saat ada peringatan atau pesan baru',
+      title: t.settings.items.sound.title,
+      subtitle: t.settings.items.sound.subtitle,
       value: sound,
       setter: (val: boolean) => setNotificationSetting('sound', val),
     },
     {
       id: 'vibrate',
       icon: 'vibrate',
-      title: 'Getaran',
-      subtitle: 'Getar perangkat saat notifikasi push masuk',
+      title: t.settings.items.vibrate.title,
+      subtitle: t.settings.items.vibrate.subtitle,
       value: vibrate,
       setter: (val: boolean) => setNotificationSetting('vibrate', val),
     },
     {
       id: 'stock',
       icon: 'clock-alert-outline',
-      title: 'Peringatan Stok & Kedaluwarsa',
-      subtitle: 'Peringatan bahan makanan yang mendekati masa kedaluwarsa ≤2 hari',
+      title: t.settings.items.stock.title,
+      subtitle: t.settings.items.stock.subtitle,
       value: stockAlerts,
       setter: (val: boolean) => setNotificationSetting('stockAlerts', val),
     },
     {
       id: 'recipes',
       icon: 'pot-steam-outline',
-      title: 'Rekomendasi Resep Harian',
-      subtitle: 'Ide kreasi masakan otomatis dari bahan sisa kulkas Anda',
+      title: t.settings.items.recipes.title,
+      subtitle: t.settings.items.recipes.subtitle,
       value: recipeTips,
       setter: (val: boolean) => setNotificationSetting('recipeTips', val),
     },
     {
       id: 'shopping',
       icon: 'cart-outline',
-      title: 'Pengingat Belanja Mingguan',
-      subtitle: 'Pengingat rutin untuk mengecek checklist bahan belanjaan',
+      title: t.settings.items.shopping.title,
+      subtitle: t.settings.items.shopping.subtitle,
       value: shoppingReminder,
       setter: (val: boolean) => setNotificationSetting('shoppingReminder', val),
     },
@@ -133,7 +135,7 @@ export default function SettingNotifikasiScreen() {
 
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" backgroundColor="#f8fafc" />
+      <StatusBar barStyle="dark-content" />
       <SafeAreaView edges={['top']} style={s.topSafeArea} />
 
       <View style={s.headerContainer}>
@@ -141,12 +143,12 @@ export default function SettingNotifikasiScreen() {
           style={s.backBtn}
           onPress={() => router.back()}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessibilityLabel="Kembali"
+          accessibilityLabel={t.settings.backA11y}
         >
           <Feather name="arrow-left" size={22} color="#064e3b" />
         </TouchableOpacity>
 
-        <Text style={s.headerTitle}>Pengaturan Notifikasi</Text>
+        <Text style={s.headerTitle}>{t.settings.title}</Text>
 
         <View style={s.headerRightPlaceholder} />
       </View>
@@ -174,11 +176,11 @@ export default function SettingNotifikasiScreen() {
             activeOpacity={0.75}
             onPress={() => router.push('/profile')}
           >
-            <Text style={s.accountLinkText}>Profil</Text>
+            <Text style={s.accountLinkText}>{t.settings.profileBtn}</Text>
           </TouchableOpacity>
         </View>
 
-        <Text style={s.sectionHeader}>PREFERENSI PEMBERITAHUAN</Text>
+        <Text style={s.sectionHeader}>{t.settings.sectionHeader}</Text>
 
         <View style={s.groupCard}>
           {SETTING_ITEMS.map((item, idx) => (
@@ -270,7 +272,7 @@ export default function SettingNotifikasiScreen() {
         <View style={s.infoBox}>
           <Feather name="info" size={16} color="#064e3b" />
           <Text style={s.infoText}>
-            Notifikasi pintar FreshG membantu mencegah makanan terbuang sia-sia dengan jadwal pengingat pukul 08:00 pagi setiap hari.
+            {t.settings.infoText}
           </Text>
         </View>
       </ScrollView>

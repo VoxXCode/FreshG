@@ -13,10 +13,16 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
-import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useNotificationCenter } from '@/context/notification-context';
+import { useIngredients } from '@/hooks/use-ingredients';
 import { pluService, type PluItem } from '@/data/services/plu-service';
+import {
+  CATEGORIES,
+  type Category,
+  type StorageLocation,
+} from '@/types/ingredient';
 
 const C = {
   primary:            '#006c49',
@@ -29,16 +35,23 @@ const C = {
   error:              '#ba1a1a',
 };
 
-const SAMPLE_BARCODES: Record<string, { name: string; category: string; days: number }> = {
-  '8992388123456': { name: 'Susu UHT Full Cream 1L', category: 'Dairy & Telur', days: 7 },
-  '8991001100223': { name: 'Beras Pandan Wangi 5kg', category: 'Biji-bijian & Pasta', days: 60 },
-  '8999999123456': { name: 'Wortel Organik Segar', category: 'Sayuran', days: 5 },
-  'DEFAULT':        { name: 'Apel Fuji Manis Segar', category: 'Buah-buahan', days: 10 },
-};
+function normalizeCategory(raw: string): Category {
+  if ((CATEGORIES as string[]).includes(raw)) {
+    return raw as Category;
+  }
+  const lower = raw.toLowerCase();
+  if (lower.includes('dairy') || lower.includes('susu') || lower.includes('telur')) return 'Susu & Telur';
+  if (lower.includes('daging') || lower.includes('meat') || lower.includes('ikan')) return 'Daging & Olahan';
+  if (lower.includes('buah') || lower.includes('fruit')) return 'Buah-buahan';
+  if (lower.includes('bumbu') || lower.includes('herb')) return 'Bumbu Dapur';
+  if (lower.includes('kering') || lower.includes('kacang') || lower.includes('biji')) return 'Kering';
+  return 'Sayuran';
+}
 
 export default function CameraScanScreen() {
   const router = useRouter();
   const { addNotification } = useNotificationCenter();
+  const { addIngredient } = useIngredients();
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
 
@@ -49,10 +62,13 @@ export default function CameraScanScreen() {
   const [pluQuery, setPluQuery] = useState<string>('');
   const [scannedItem, setScannedItem] = useState<{
     name: string;
-    category: string;
+    category: Category;
+    storageLocation: StorageLocation;
+    quantity: string;
     days: number;
     code: string;
   } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const pluResults = useMemo(() => pluService.search(pluQuery, 30), [pluQuery]);
 
@@ -61,12 +77,34 @@ export default function CameraScanScreen() {
     const mapped = pluService.mapToProduce(item, isOrganic);
     setShowPluModal(false);
     setScanned(true);
-    setScannedItem(mapped);
+    setFormError(null);
+    setScannedItem({
+      name: mapped.name,
+      category: normalizeCategory(mapped.category),
+      storageLocation: 'Kulkas',
+      quantity: '1 Porsi',
+      days: mapped.days,
+      code: mapped.code,
+    });
   }, [pluQuery]);
+
+  const handleOpenManualAdd = useCallback(() => {
+    setFormError(null);
+    setScanned(true);
+    setScannedItem({
+      name: '',
+      category: 'Sayuran',
+      storageLocation: 'Kulkas',
+      quantity: '',
+      days: 7,
+      code: 'MANUAL',
+    });
+  }, []);
 
   const handleBarcodeScanned = useCallback((result: BarcodeScanningResult) => {
     if (scanned) return;
     setScanned(true);
+    setFormError(null);
 
     const code = result.data.trim();
     const pluMatch = pluService.findByCode(code);
@@ -74,161 +112,61 @@ export default function CameraScanScreen() {
     if (pluMatch) {
       const mapped = pluService.mapToProduce(pluMatch.item, pluMatch.isOrganic);
       console.log('[Camera] PLU IFPS terdeteksi:', mapped.code, mapped.name);
-      setScannedItem(mapped);
+      setScannedItem({
+        name: mapped.name,
+        category: normalizeCategory(mapped.category),
+        storageLocation: 'Kulkas',
+        quantity: '1 Porsi',
+        days: mapped.days,
+        code: mapped.code,
+      });
       return;
     }
 
-    const found = SAMPLE_BARCODES[code] || SAMPLE_BARCODES['DEFAULT'];
-
-    console.log('[Camera] Barcode terdeteksi:', code, found.name);
+    console.log('[Camera] Barcode terdeteksi:', code);
     setScannedItem({
+      name: '',
+      category: 'Sayuran',
+      storageLocation: 'Kulkas',
+      quantity: '',
+      days: 7,
       code,
-      name: found.name,
-      category: found.category,
-      days: found.days,
     });
   }, [scanned]);
 
-  const handleSimulateScan = () => {
-    handleBarcodeScanned({
-      data: '8992388123456',
-      type: 'ean13',
-      bounds: { origin: { x: 0, y: 0 }, size: { width: 0, height: 0 } },
-      cornerPoints: [],
+  const handleSaveToStock = async () => {
+    if (!scannedItem) return;
+    const trimmedName = scannedItem.name.trim();
+    if (!trimmedName) {
+      setFormError('Nama bahan wajib diisi.');
+      return;
+    }
+
+    await addIngredient({
+      name: trimmedName,
+      category: scannedItem.category,
+      storageLocation: scannedItem.storageLocation,
+      shelfLifeDays: scannedItem.days,
+      quantity: scannedItem.quantity.trim() || undefined,
     });
+
+    addNotification({
+      title: `Restok ${trimmedName} Berhasil`,
+      subtitle: `Disimpan di ${scannedItem.storageLocation} • Estimasi tahan +${scannedItem.days} hari.`,
+      iconName: 'barcode-scan',
+      iconColor: '#064e3b',
+      iconBg: '#dcfce7',
+      targetScreen: '/stok',
+    });
+
+    setScannedItem(null);
+    setScanned(false);
+    setFormError(null);
+    router.replace('/stok');
   };
 
-  if (!permission) {
-    return (
-      <View style={[s.permissionRoot, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color={C.primaryContainer} />
-      </View>
-    );
-  }
-
-  if (!permission.granted) {
-    return (
-      <SafeAreaView style={s.permissionRoot}>
-        <StatusBar barStyle="light-content" backgroundColor="#0b1c30" />
-        <View style={s.permissionContent}>
-          <View style={s.permissionIconWrap}>
-            <MaterialIcons name="photo-camera" size={48} color={C.primaryContainer} />
-          </View>
-          <Text style={s.permissionTitle}>Izin Akses Kamera Diperlukan</Text>
-          <Text style={s.permissionDesc}>
-            FreshG menggunakan sensor kamera perangkat untuk memindai barcode kemasan dan mencatat stok bahan makanan ke dalam kulkas secara otomatis.
-          </Text>
-
-          <TouchableOpacity
-            style={s.permissionBtn}
-            onPress={requestPermission}
-            activeOpacity={0.8}
-          >
-            <MaterialIcons name="check" size={20} color="#ffffff" />
-            <Text style={s.permissionBtnTxt}>Izinkan Akses Kamera</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={s.permissionBackBtn}
-            onPress={() => router.back()}
-            activeOpacity={0.7}
-          >
-            <Text style={s.permissionBackTxt}>Kembali ke Halaman Sebelumnya</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  return (
-    <View style={s.root}>
-      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
-
-      <CameraView
-        ref={cameraRef}
-        style={StyleSheet.absoluteFill}
-        facing={facing}
-        enableTorch={torch}
-        barcodeScannerSettings={{
-          barcodeTypes: ['qr', 'ean13', 'ean8', 'upc_a', 'code128'],
-        }}
-        onBarcodeScanned={scanned ? undefined : handleBarcodeScanned}
-      />
-
-      <SafeAreaView style={s.overlay} edges={['top', 'bottom']}>
-        <View style={s.topBar}>
-          <TouchableOpacity
-            style={s.iconCircleBtn}
-            onPress={() => router.back()}
-            activeOpacity={0.8}
-          >
-            <MaterialIcons name="close" size={24} color="#ffffff" />
-          </TouchableOpacity>
-
-          <View style={s.topTitleWrap}>
-            <Text style={s.topTitle}>Pemindai Bahan Makanan</Text>
-            <Text style={s.topSub}>Arahkan ke barcode atau kemasan</Text>
-          </View>
-
-          <View style={s.topActions}>
-            <TouchableOpacity
-              style={[s.iconCircleBtn, torch && s.iconCircleBtnActive]}
-              onPress={() => setTorch(prev => !prev)}
-              activeOpacity={0.8}
-            >
-              <MaterialIcons
-                name={torch ? 'flash-on' : 'flash-off'}
-                size={22}
-                color={torch ? C.primaryContainer : '#ffffff'}
-              />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={s.iconCircleBtn}
-              onPress={() => setFacing(prev => (prev === 'back' ? 'front' : 'back'))}
-              activeOpacity={0.8}
-            >
-              <MaterialIcons name="flip-camera-android" size={22} color="#ffffff" />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={s.scannerCenter}>
-          <View style={s.scanFrame}>
-            <View style={[s.corner, s.cornerTL]} />
-            <View style={[s.corner, s.cornerTR]} />
-            <View style={[s.corner, s.cornerBL]} />
-            <View style={[s.corner, s.cornerBR]} />
-            <View style={s.scanLaser} />
-          </View>
-          <Text style={s.scanInstruction}>
-            Posisikan barcode atau makanan di dalam kotak
-          </Text>
-        </View>
-
-        <View style={s.bottomBar}>
-          <View style={s.bottomActionRow}>
-            <TouchableOpacity
-              style={s.simulateScanBtn}
-              onPress={handleSimulateScan}
-              activeOpacity={0.8}
-            >
-              <MaterialCommunityIcons name="barcode-scan" size={18} color="#ffffff" />
-              <Text style={s.simulateScanTxt}>Uji Scan</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={s.pluSearchBtn}
-              onPress={() => setShowPluModal(true)}
-              activeOpacity={0.8}
-            >
-              <MaterialIcons name="search" size={18} color="#ffffff" />
-              <Text style={s.simulateScanTxt}>Cari PLU ({pluService.getTotalCount()})</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </SafeAreaView>
-
+  const renderModals = () => (
+    <>
       <Modal
         visible={showPluModal}
         transparent
@@ -319,37 +257,84 @@ export default function CameraScanScreen() {
               <MaterialIcons name="check-circle" size={40} color={C.primary} />
             </View>
 
-            <Text style={s.modalTitle}>Bahan Makanan Terdeteksi!</Text>
-            <Text style={s.modalCodeTxt}>Barcode: {scannedItem?.code}</Text>
+            <Text style={s.modalTitle}>
+              {scannedItem?.code === 'MANUAL' ? 'Tambah Bahan ke Stok' : 'Bahan Makanan Terdeteksi!'}
+            </Text>
+            {scannedItem?.code !== 'MANUAL' && (
+              <Text style={s.modalCodeTxt}>Barcode: {scannedItem?.code}</Text>
+            )}
 
             <View style={s.itemInfoBox}>
-              <Text style={s.itemName}>{scannedItem?.name}</Text>
-              <Text style={s.itemCategory}>Kategori: {scannedItem?.category}</Text>
+              <Text style={s.formLabel}>Nama Bahan</Text>
+              <TextInput
+                style={s.formInput}
+                value={scannedItem?.name ?? ''}
+                onChangeText={(text) => {
+                  setFormError(null);
+                  setScannedItem(prev => (prev ? { ...prev, name: text } : null));
+                }}
+                placeholder="Contoh: Bayam Hijau"
+                placeholderTextColor="#94a3b8"
+              />
+
+              <Text style={[s.formLabel, { marginTop: 8 }]}>Kategori</Text>
+              <View style={s.chipWrapRow}>
+                {(['Sayuran', 'Daging & Olahan', 'Buah-buahan', 'Susu & Telur', 'Bumbu Dapur'] as Category[]).map(cat => {
+                  const active = scannedItem?.category === cat;
+                  return (
+                    <TouchableOpacity
+                      key={cat}
+                      style={[s.selectChip, active && s.selectChipActive]}
+                      onPress={() => setScannedItem(prev => (prev ? { ...prev, category: cat } : null))}
+                    >
+                      <Text style={[s.selectChipTxt, active && s.selectChipTxtActive]}>
+                        {cat}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={[s.formLabel, { marginTop: 8 }]}>Lokasi Penyimpanan</Text>
+              <View style={s.chipWrapRow}>
+                {(['Kulkas', 'Freezer', 'Suhu Ruang'] as StorageLocation[]).map(loc => {
+                  const active = scannedItem?.storageLocation === loc;
+                  return (
+                    <TouchableOpacity
+                      key={loc}
+                      style={[s.selectChip, active && s.selectChipActive]}
+                      onPress={() => setScannedItem(prev => (prev ? { ...prev, storageLocation: loc } : null))}
+                    >
+                      <Text style={[s.selectChipTxt, active && s.selectChipTxtActive]}>
+                        {loc}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={[s.formLabel, { marginTop: 8 }]}>Jumlah / Takaran</Text>
+              <TextInput
+                style={s.formInput}
+                value={scannedItem?.quantity ?? ''}
+                onChangeText={(text) => setScannedItem(prev => (prev ? { ...prev, quantity: text } : null))}
+                placeholder="Contoh: 2 Ikat / 500 Gram"
+                placeholderTextColor="#94a3b8"
+              />
+
               <View style={s.expiryRow}>
                 <MaterialIcons name="event" size={16} color={C.primary} />
                 <Text style={s.expiryTxt}>
-                  Estimasi Daya Simpan: +{scannedItem?.days} Hari di Kulkas
+                  Estimasi Daya Simpan: +{scannedItem?.days ?? 7} Hari
                 </Text>
               </View>
             </View>
 
+            {formError && <Text style={s.formErrTxt}>{formError}</Text>}
+
             <TouchableOpacity
               style={s.addStockBtn}
-              onPress={() => {
-                if (scannedItem) {
-                  addNotification({
-                    title: `Restok ${scannedItem.name} Berhasil`,
-                    subtitle: `Dipindai via barcode (${scannedItem.code}) • Estimasi tahan +${scannedItem.days} hari.`,
-                    iconName: 'barcode-scan',
-                    iconColor: '#064e3b',
-                    iconBg: '#dcfce7',
-                    targetScreen: '/stok',
-                  });
-                }
-                setScannedItem(null);
-                setScanned(false);
-                router.replace('/stok');
-              }}
+              onPress={() => void handleSaveToStock()}
               activeOpacity={0.8}
             >
               <MaterialIcons name="add-circle" size={20} color="#ffffff" />
@@ -361,14 +346,169 @@ export default function CameraScanScreen() {
               onPress={() => {
                 setScannedItem(null);
                 setScanned(false);
+                setFormError(null);
               }}
               activeOpacity={0.7}
             >
-              <Text style={s.scanAgainBtnTxt}>Pindai Barang Lain</Text>
+              <Text style={s.scanAgainBtnTxt}>Batal</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
+    </>
+  );
+
+  if (!permission) {
+    return (
+      <View style={[s.permissionRoot, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color={C.primaryContainer} />
+      </View>
+    );
+  }
+
+  if (!permission.granted) {
+    return (
+      <SafeAreaView style={s.permissionRoot}>
+        <StatusBar barStyle="light-content" />
+        <View style={s.permissionContent}>
+          <View style={s.permissionIconWrap}>
+            <MaterialIcons name="photo-camera" size={48} color={C.primaryContainer} />
+          </View>
+          <Text style={s.permissionTitle}>Izin Akses Kamera Diperlukan</Text>
+          <Text style={s.permissionDesc}>
+            FreshG menggunakan sensor kamera perangkat untuk memindai barcode kemasan dan mencatat stok bahan makanan ke dalam kulkas secara otomatis.
+          </Text>
+
+          <TouchableOpacity
+            style={s.permissionBtn}
+            onPress={requestPermission}
+            activeOpacity={0.8}
+          >
+            <MaterialIcons name="check" size={20} color="#ffffff" />
+            <Text style={s.permissionBtnTxt}>Izinkan Akses Kamera</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[s.permissionBtn, { backgroundColor: '#1f385c', marginTop: 10 }]}
+            onPress={handleOpenManualAdd}
+            activeOpacity={0.8}
+          >
+            <MaterialIcons name="add-circle-outline" size={20} color="#ffffff" />
+            <Text style={s.permissionBtnTxt}>Tambah Bahan Manual</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[s.permissionBtn, { backgroundColor: '#1f385c', marginTop: 10 }]}
+            onPress={() => setShowPluModal(true)}
+            activeOpacity={0.8}
+          >
+            <MaterialIcons name="search" size={20} color="#ffffff" />
+            <Text style={s.permissionBtnTxt}>Cari Kode PLU ({pluService.getTotalCount()})</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={s.permissionBackBtn}
+            onPress={() => router.back()}
+            activeOpacity={0.7}
+          >
+            <Text style={s.permissionBackTxt}>Kembali ke Halaman Sebelumnya</Text>
+          </TouchableOpacity>
+        </View>
+        {renderModals()}
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <View style={s.root}>
+      <StatusBar barStyle="light-content" />
+
+      <CameraView
+        ref={cameraRef}
+        style={StyleSheet.absoluteFill}
+        facing={facing}
+        enableTorch={torch}
+        barcodeScannerSettings={{
+          barcodeTypes: ['qr', 'ean13', 'ean8', 'upc_a', 'code128'],
+        }}
+        onBarcodeScanned={scanned ? undefined : handleBarcodeScanned}
+      />
+
+      <SafeAreaView style={s.overlay} edges={['top', 'bottom']}>
+        <View style={s.topBar}>
+          <TouchableOpacity
+            style={s.iconCircleBtn}
+            onPress={() => router.back()}
+            activeOpacity={0.8}
+          >
+            <MaterialIcons name="close" size={24} color="#ffffff" />
+          </TouchableOpacity>
+
+          <View style={s.topTitleWrap}>
+            <Text style={s.topTitle}>Pemindai Bahan Makanan</Text>
+            <Text style={s.topSub}>Arahkan ke barcode atau kemasan</Text>
+          </View>
+
+          <View style={s.topActions}>
+            <TouchableOpacity
+              style={[s.iconCircleBtn, torch && s.iconCircleBtnActive]}
+              onPress={() => setTorch(prev => !prev)}
+              activeOpacity={0.8}
+            >
+              <MaterialIcons
+                name={torch ? 'flash-on' : 'flash-off'}
+                size={22}
+                color={torch ? C.primaryContainer : '#ffffff'}
+              />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={s.iconCircleBtn}
+              onPress={() => setFacing(prev => (prev === 'back' ? 'front' : 'back'))}
+              activeOpacity={0.8}
+            >
+              <MaterialIcons name="flip-camera-android" size={22} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <View style={s.scannerCenter}>
+          <View style={s.scanFrame}>
+            <View style={[s.corner, s.cornerTL]} />
+            <View style={[s.corner, s.cornerTR]} />
+            <View style={[s.corner, s.cornerBL]} />
+            <View style={[s.corner, s.cornerBR]} />
+            <View style={s.scanLaser} />
+          </View>
+          <Text style={s.scanInstruction}>
+            Posisikan barcode atau makanan di dalam kotak
+          </Text>
+        </View>
+
+        <View style={s.bottomBar}>
+          <View style={s.bottomActionRow}>
+            <TouchableOpacity
+              style={s.simulateScanBtn}
+              onPress={handleOpenManualAdd}
+              activeOpacity={0.8}
+            >
+              <MaterialIcons name="add-circle-outline" size={18} color="#ffffff" />
+              <Text style={s.simulateScanTxt}>Tambah Manual</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={s.pluSearchBtn}
+              onPress={() => setShowPluModal(true)}
+              activeOpacity={0.8}
+            >
+              <MaterialIcons name="search" size={18} color="#ffffff" />
+              <Text style={s.simulateScanTxt}>Cari PLU ({pluService.getTotalCount()})</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+
+      {renderModals()}
     </View>
   );
 }
@@ -727,6 +867,54 @@ const s = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: C.outline,
+  },
+  formLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: C.onSurface,
+    marginBottom: 4,
+  },
+  formInput: {
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#ffffff',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+    color: C.onSurface,
+  },
+  chipWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  selectChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 99,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  selectChipActive: {
+    backgroundColor: '#dcfce7',
+    borderColor: C.primary,
+  },
+  selectChipTxt: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: C.outline,
+  },
+  selectChipTxtActive: {
+    color: C.primary,
+    fontWeight: '700',
+  },
+  formErrTxt: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: C.error,
+    alignSelf: 'flex-start',
   },
 });
 

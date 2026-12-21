@@ -18,49 +18,31 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { BottomTabInset } from '@/constants/theme';
-import { todoApi, TodoApiError } from '@/data/services/todo-api';
+import { useAuth } from '@/hooks/use-auth';
 import { useNotificationCenter } from '@/context/notification-context';
+import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
+import { useAppTranslation, type TranslationDictionary } from '@/constants/translations';
+import { todoStorage } from '@/utils/todo-storage';
 import type { TodoItem } from '@/types/todo';
 
-const C = {
-  primary: '#064e3b',
-  primaryLight: '#dcfce7',
-  onPrimary: '#ffffff',
-  background: '#f8fafc',
-  cardBg: '#ffffff',
-  textMain: '#1e293b',
-  textMuted: '#64748b',
-  border: '#f1f5f9',
-  borderDark: '#e2e8f0',
-  error: '#ef4444',
-  errorBg: '#fee2e2',
-  success: '#16a34a',
-  successBg: '#dcfce7',
-};
-
-const FRESH_TITLES: Record<number, string> = {
-  1: 'Beli Wortel & Brokoli Organik di Pasar',
-  2: 'Restok Telur Ayam Kampung 1 Kg',
-  3: 'Periksa masa simpan susu di kulkas',
-  4: 'Beli Daging Sapi Segar untuk Rendang',
-  5: 'Cek stok bumbu dapur: Jahe & Kunyit',
-  6: 'Pisahkan apel matang dari buah lainnya',
-  7: 'Beli Buah Alpukat Mentega 2 Buah',
-  8: 'Bersihkan rak sayuran pada chiller kulkas',
-  9: 'Restok Beras Merah & Biji Gandum',
-  10: 'Beli Daun Kemangi & Jeruk Nipis',
-};
+type TodoStyles = ReturnType<typeof createStyles>;
 
 const TodoRowCard = React.memo(function TodoRowCard({
   item,
   isUpdating,
   onToggle,
   onDelete,
+  s,
+  colors,
+  t,
 }: {
   item: TodoItem;
   isUpdating: boolean;
   onToggle: (item: TodoItem) => void;
   onDelete: (item: TodoItem) => void;
+  s: TodoStyles;
+  colors: AppThemeColors;
+  t: TranslationDictionary;
 }) {
   return (
     <TouchableOpacity
@@ -73,10 +55,10 @@ const TodoRowCard = React.memo(function TodoRowCard({
         onPress={() => onToggle(item)}
         disabled={isUpdating}
         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        accessibilityLabel={item.completed ? 'Tandai belum selesai' : 'Tandai selesai'}
+        accessibilityLabel={item.completed ? t.todo.markIncompleteA11y : t.todo.markCompleteA11y}
       >
         {isUpdating ? (
-          <ActivityIndicator size="small" color="#064e3b" />
+          <ActivityIndicator size="small" color={colors.textBrand} />
         ) : (
           <MaterialCommunityIcons
             name={
@@ -85,7 +67,7 @@ const TodoRowCard = React.memo(function TodoRowCard({
                 : 'checkbox-blank-circle-outline'
             }
             size={25}
-            color={item.completed ? '#16a34a' : '#cbd5e1'}
+            color={item.completed ? colors.primary : colors.textMuted}
           />
         )}
       </TouchableOpacity>
@@ -103,26 +85,33 @@ const TodoRowCard = React.memo(function TodoRowCard({
         style={s.trashBtn}
         onPress={() => onDelete(item)}
         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        accessibilityLabel="Hapus item"
+        accessibilityLabel={t.todo.deleteItemA11y}
       >
-        <MaterialIcons name="delete-outline" size={22} color="#ef4444" />
+        <MaterialIcons name="delete-outline" size={22} color={colors.error} />
       </TouchableOpacity>
     </TouchableOpacity>
   );
 });
 
 export default function TodoAsyncScreen() {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
   const { addNotification } = useNotificationCenter();
+  const { colors } = useAppTheme();
+  const { t } = useAppTranslation();
+  const s = useMemo(() => createStyles(colors), [colors]);
 
-  const [todos, setTodos] = useState<TodoItem[]>([]);
-  const [rawServerTodos, setRawServerTodos] = useState<TodoItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [todoState, setTodoState] = useState<{ ownerId: string | null; items: TodoItem[] }>(() => ({
+    ownerId: userId,
+    items: todoStorage.loadInitialSync(userId),
+  }));
+  const todos = useMemo(
+    () => (todoState.ownerId === userId ? todoState.items : todoStorage.loadInitialSync(userId)),
+    [todoState, userId]
+  );
+  const [loading, setLoading] = useState<boolean>(() => Platform.OS !== 'web');
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-
-  const [userCreatedTodos, setUserCreatedTodos] = useState<TodoItem[]>([]);
-  const [statusOverrides, setStatusOverrides] = useState<Record<number, boolean>>({});
-  const [deletedIds, setDeletedIds] = useState<number[]>([]);
 
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -131,73 +120,33 @@ export default function TodoAsyncScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
-  const combineWithLocal = useCallback(
-    (
-      serverList: TodoItem[],
-      createdList: TodoItem[],
-      overrides: Record<number, boolean>,
-      deleted: number[]
-    ) => {
-      const delSet = new Set(deleted);
-
-      const activeCreated = createdList
-        .filter(t => !delSet.has(t.id))
-        .map(t => ({
-          ...t,
-          completed: overrides[t.id] !== undefined ? overrides[t.id] : t.completed,
-        }));
-
-      const activeServer = serverList
-        .filter(t => !delSet.has(t.id))
-        .map(t => ({
-          ...t,
-          title: FRESH_TITLES[t.id] || t.title,
-          completed: overrides[t.id] !== undefined ? overrides[t.id] : t.completed,
-        }));
-
-      return [...activeCreated, ...activeServer];
-    },
-    []
-  );
-
   const refetch = useCallback(async () => {
     setRefreshing(true);
     setError(null);
 
     try {
-      const serverData = await todoApi.getTodos(10);
-      setRawServerTodos(serverData);
-      setTodos(combineWithLocal(serverData, userCreatedTodos, statusOverrides, deletedIds));
-    } catch (err: unknown) {
-      const message =
-        err instanceof TodoApiError
-          ? err.message
-          : 'Terjadi kesalahan saat memuat data dari server online.';
-      setError(message);
+      const stored = await todoStorage.load(userId);
+      setTodoState({ ownerId: userId, items: stored });
+    } catch {
+      setError(t.todo.loadErrorFallback);
     } finally {
       setRefreshing(false);
     }
-  }, [combineWithLocal, userCreatedTodos, statusOverrides, deletedIds]);
+  }, [userId, t.todo.loadErrorFallback]);
 
   useEffect(() => {
     let isCancelled = false;
-    const controller = new AbortController();
 
-    const fetchInitialData = async () => {
+    const loadUserTodos = async () => {
       try {
-        const serverData = await todoApi.getTodos(10, controller.signal);
+        const stored = await todoStorage.load(userId);
         if (!isCancelled) {
-          setRawServerTodos(serverData);
-          setTodos(combineWithLocal(serverData, userCreatedTodos, statusOverrides, deletedIds));
+          setTodoState({ ownerId: userId, items: stored });
           setError(null);
         }
-      } catch (err: unknown) {
+      } catch {
         if (!isCancelled) {
-          const message =
-            err instanceof TodoApiError
-              ? err.message
-              : 'Terjadi kesalahan saat memuat data dari server online.';
-          setError(message);
+          setError(t.todo.loadErrorFallback);
         }
       } finally {
         if (!isCancelled) {
@@ -206,54 +155,49 @@ export default function TodoAsyncScreen() {
       }
     };
 
-    void fetchInitialData();
+    void loadUserTodos();
 
     return () => {
       isCancelled = true;
-      controller.abort();
     };
-  }, [combineWithLocal, userCreatedTodos, statusOverrides, deletedIds]);
+  }, [userId, t.todo.loadErrorFallback]);
 
   const handleAddTodo = async () => {
     const trimmed = newTitle.trim();
     if (!trimmed) {
-      Alert.alert('Perhatian', 'Nama tugas atau bahan belanjaan wajib diisi.');
+      Alert.alert(t.common.attention, t.todo.emptyTitleWarning);
       return;
     }
 
     setIsSubmitting(true);
 
     try {
-      const created = await todoApi.createTodo({
-        title: trimmed,
-        completed: false,
-        userId: 1,
-      });
-
       const newItem: TodoItem = {
         id: Date.now(),
         userId: 1,
-        title: created.title || trimmed,
+        title: trimmed,
         completed: false,
       };
 
-      const nextCreated = [newItem, ...userCreatedTodos];
-      setUserCreatedTodos(nextCreated);
-      setTodos(combineWithLocal(rawServerTodos, nextCreated, statusOverrides, deletedIds));
+      const nextTodos = [newItem, ...todos];
+      setTodoState({ ownerId: userId, items: nextTodos });
+      await todoStorage.save(userId, nextTodos);
       setNewTitle('');
       setShowAddModal(false);
       addNotification({
-        title: 'Belanjaan Baru Ditambahkan',
-        subtitle: `"${trimmed}" telah masuk ke daftar belanja Anda.`,
+        title: t.todo.notifAddedTitle,
+        subtitle: `"${trimmed}" ${t.todo.notifAddedSub}`,
         iconName: 'cart-plus',
         iconColor: '#0284c7',
         iconBg: '#e0f2fe',
         targetScreen: '/todo',
       });
-      Alert.alert('Sukses Ditambahkan', `"${trimmed}" berhasil disimpan ke daftar belanja.`);
+      if (Platform.OS !== 'web') {
+        Alert.alert(t.todo.addedSuccessTitle, `"${trimmed}" ${t.todo.addedSuccessMsg}`);
+      }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gagal menambahkan tugas.';
-      Alert.alert('Error', msg);
+      const msg = err instanceof Error ? err.message : t.todo.addErrorFallback;
+      Alert.alert(t.common.error, msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -264,14 +208,15 @@ export default function TodoAsyncScreen() {
     setUpdatingId(item.id);
 
     try {
-      await todoApi.patchTodoStatus(item.id, newStatus);
-      const nextOverrides = { ...statusOverrides, [item.id]: newStatus };
-      setStatusOverrides(nextOverrides);
-      setTodos(combineWithLocal(rawServerTodos, userCreatedTodos, nextOverrides, deletedIds));
+      const nextTodos = todos.map(tItem =>
+        tItem.id === item.id ? { ...tItem, completed: newStatus } : tItem
+      );
+      setTodoState({ ownerId: userId, items: nextTodos });
+      await todoStorage.save(userId, nextTodos);
       if (newStatus) {
         addNotification({
-          title: 'Belanjaan Selesai Dibeli ✓',
-          subtitle: `"${item.title}" telah ditandai selesai pada daftar belanja.`,
+          title: t.todo.notifCompletedTitle,
+          subtitle: `"${item.title}" ${t.todo.notifCompletedSub}`,
           iconName: 'cart-check',
           iconColor: '#16a34a',
           iconBg: '#dcfce7',
@@ -279,59 +224,56 @@ export default function TodoAsyncScreen() {
         });
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gagal memperbarui status.';
-      Alert.alert('Error', msg);
+      const msg = err instanceof Error ? err.message : t.todo.toggleErrorFallback;
+      Alert.alert(t.common.error, msg);
     } finally {
       setUpdatingId(null);
     }
-  }, [combineWithLocal, deletedIds, rawServerTodos, statusOverrides, userCreatedTodos, addNotification]);
+  }, [todos, userId, addNotification, t]);
 
   const executeDelete = useCallback(async (item: TodoItem) => {
-    const nextDeleted = [...deletedIds, item.id];
-    setDeletedIds(nextDeleted);
-    setUserCreatedTodos(prev => prev.filter(t => t.id !== item.id));
-    setTodos(prev => prev.filter(t => t.id !== item.id));
-    addNotification({
-      title: 'Item Belanja Dihapus',
-      subtitle: `"${item.title}" dihapus dari daftar belanja.`,
-      iconName: 'cart-remove',
-      iconColor: '#dc2626',
-      iconBg: '#fee2e2',
-      targetScreen: '/todo',
-    });
-
     try {
-      await todoApi.deleteTodo(item.id);
+      const nextTodos = todos.filter(tItem => tItem.id !== item.id);
+      setTodoState({ ownerId: userId, items: nextTodos });
+      await todoStorage.save(userId, nextTodos);
+      addNotification({
+        title: t.todo.notifDeletedTitle,
+        subtitle: `"${item.title}" ${t.todo.notifDeletedSub}`,
+        iconName: 'cart-remove',
+        iconColor: '#dc2626',
+        iconBg: '#fee2e2',
+        targetScreen: '/todo',
+      });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gagal menghapus item dari server.';
+      const msg = err instanceof Error ? err.message : t.todo.deleteErrorFallback;
       if (Platform.OS === 'web') {
-        window.alert(`Perhatian: ${msg}`);
+        window.alert(`${t.common.attention}: ${msg}`);
       } else {
-        Alert.alert('Perhatian', msg);
+        Alert.alert(t.common.attention, msg);
       }
     }
-  }, [deletedIds, addNotification]);
+  }, [todos, userId, addNotification, t]);
 
   const handleDeleteTodo = useCallback((item: TodoItem) => {
     if (Platform.OS === 'web') {
-      const ok = window.confirm(`Hapus "${item.title}" dari daftar belanja?`);
+      const ok = window.confirm(`${t.todo.deleteConfirmPrefix} "${item.title}" ${t.todo.deleteConfirmSuffix}`);
       if (ok) {
         void executeDelete(item);
       }
       return;
     }
 
-    Alert.alert('Hapus Item', `Hapus "${item.title}" dari daftar belanja?`, [
-      { text: 'Batal', style: 'cancel' },
+    Alert.alert(t.todo.deleteTitle, `${t.todo.deleteConfirmPrefix} "${item.title}" ${t.todo.deleteConfirmSuffix}`, [
+      { text: t.common.cancel, style: 'cancel' },
       {
-        text: 'Hapus',
+        text: t.common.delete,
         style: 'destructive',
         onPress: () => {
           void executeDelete(item);
         },
       },
     ]);
-  }, [executeDelete]);
+  }, [executeDelete, t]);
 
   const keyExtractor = useCallback((item: TodoItem) => String(item.id), []);
 
@@ -342,9 +284,12 @@ export default function TodoAsyncScreen() {
         isUpdating={updatingId === item.id}
         onToggle={handleToggleTodo}
         onDelete={handleDeleteTodo}
+        s={s}
+        colors={colors}
+        t={t}
       />
     ),
-    [updatingId, handleToggleTodo, handleDeleteTodo]
+    [updatingId, handleToggleTodo, handleDeleteTodo, s, colors, t]
   );
 
   const filteredTodos = useMemo(() => {
@@ -363,29 +308,29 @@ export default function TodoAsyncScreen() {
 
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" backgroundColor="#f8fafc" />
+      <StatusBar barStyle={colors.statusBarStyle} />
       <SafeAreaView edges={['top']} style={s.topSafeArea} />
 
       <View style={s.headerContainer}>
-        <Text style={s.headerTitle}>Daftar Belanja</Text>
+        <Text style={s.headerTitle}>{t.todo.title}</Text>
 
         <TouchableOpacity
           style={s.roundBtn}
           activeOpacity={0.8}
           onPress={() => setShowAddModal(true)}
-          accessibilityLabel="Tambah Belanjaan Baru"
+          accessibilityLabel={t.todo.addA11y}
         >
-          <MaterialIcons name="add" size={26} color="#064e3b" />
+          <MaterialIcons name="add" size={26} color={colors.textBrand} />
         </TouchableOpacity>
       </View>
 
       <View style={s.searchContainer}>
         <View style={s.searchBar}>
-          <Feather name="search" size={17} color="#064e3b" style={s.searchIcon} />
+          <Feather name="search" size={17} color={colors.textBrand} style={s.searchIcon} />
           <TextInput
             style={s.searchInput}
-            placeholder="Cari daftar belanjaan..."
-            placeholderTextColor="#94a3b8"
+            placeholder={t.todo.searchPlaceholder}
+            placeholderTextColor={colors.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
             returnKeyType="search"
@@ -397,7 +342,7 @@ export default function TodoAsyncScreen() {
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               style={{ marginRight: 4 }}
             >
-              <MaterialIcons name="close" size={18} color="#94a3b8" />
+              <MaterialIcons name="close" size={18} color={colors.textMuted} />
             </TouchableOpacity>
           )}
           
@@ -406,14 +351,13 @@ export default function TodoAsyncScreen() {
 
       {loading ? (
         <View style={s.centerContainer}>
-          <ActivityIndicator size="large" color="#064e3b" />
-          <Text style={s.loadingText}>Menghubungkan ke REST API online...</Text>
-          <Text style={s.loadingSubtext}>https://jsonplaceholder.typicode.com/todos</Text>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={s.loadingText}>{t.todo.connectingApi}</Text>
         </View>
       ) : error ? (
         <View style={s.centerContainer}>
-          <MaterialIcons name="error-outline" size={48} color={C.error} />
-          <Text style={s.errorTitle}>Gagal Memuat Data</Text>
+          <MaterialIcons name="error-outline" size={48} color={colors.error} />
+          <Text style={s.errorTitle}>{t.todo.loadFailedTitle}</Text>
           <Text style={s.errorSubtitle}>{error}</Text>
           <TouchableOpacity
             style={s.retryBtn}
@@ -423,7 +367,7 @@ export default function TodoAsyncScreen() {
             }}
           >
             <MaterialIcons name="replay" size={18} color="#ffffff" />
-            <Text style={s.retryBtnText}>Coba Lagi</Text>
+            <Text style={s.retryBtnText}>{t.todo.tryAgain}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -441,19 +385,34 @@ export default function TodoAsyncScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refetch}
-              colors={['#064e3b']}
-              tintColor="#064e3b"
+              colors={[colors.primary]}
+              tintColor={colors.primary}
             />
           }
           ListEmptyComponent={
             <View style={s.emptyContainer}>
-              <MaterialCommunityIcons name="clipboard-text-outline" size={48} color="#94a3b8" />
-              <Text style={s.emptyText}>Tidak ada belanjaan ditemukan.</Text>
-              <Text style={s.emptySubtext}>
-                {searchQuery.trim()
-                  ? `Tidak ada item yang cocok dengan "${searchQuery}".`
-                  : 'Tekan tombol "+" di kanan atas untuk menambah tugas belanja baru.'}
-              </Text>
+              <MaterialCommunityIcons name="clipboard-text-outline" size={48} color={colors.textMuted} />
+              {searchQuery.trim() ? (
+                <>
+                  <Text style={s.emptyText}>{t.todo.emptyTitle}</Text>
+                  <Text style={s.emptySubtext}>
+                    {`${t.todo.emptySearchPrefix} "${searchQuery}".`}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={s.emptyText}>{t.todo.emptyListTitle}</Text>
+                  <Text style={s.emptySubtext}>{t.todo.emptyListSub}</Text>
+                  <TouchableOpacity
+                    style={s.emptyAddBtn}
+                    activeOpacity={0.85}
+                    onPress={() => setShowAddModal(true)}
+                  >
+                    <MaterialIcons name="add" size={18} color="#ffffff" />
+                    <Text style={s.emptyAddBtnText}>{t.todo.addItemBtn}</Text>
+                  </TouchableOpacity>
+                </>
+              )}
             </View>
           }
         />
@@ -473,25 +432,25 @@ export default function TodoAsyncScreen() {
           <View style={s.modalContent}>
             <View style={s.modalHeader}>
               <View style={s.modalTitleRow}>
-                <MaterialIcons name="add-shopping-cart" size={22} color="#064e3b" />
-                <Text style={s.modalTitle}>Tambah Belanjaan Baru</Text>
+                <MaterialIcons name="add-shopping-cart" size={22} color={colors.textBrand} />
+                <Text style={s.modalTitle}>{t.todo.addModalTitle}</Text>
               </View>
               <TouchableOpacity
                 onPress={() => setShowAddModal(false)}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <MaterialIcons name="close" size={22} color="#64748b" />
+                <MaterialIcons name="close" size={22} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
             <View style={s.formGroup}>
-              <Text style={s.formLabel}>Nama Bahan / Tugas</Text>
+              <Text style={s.formLabel}>{t.todo.itemLabel}</Text>
               <TextInput
                 style={s.formInput}
                 value={newTitle}
                 onChangeText={setNewTitle}
-                placeholder="Contoh: Beli Apel Fuji 1 Kg"
-                placeholderTextColor="#94a3b8"
+                placeholder={t.todo.itemPlaceholder}
+                placeholderTextColor={colors.textMuted}
                 autoFocus
                 returnKeyType="done"
                 onSubmitEditing={handleAddTodo}
@@ -500,11 +459,11 @@ export default function TodoAsyncScreen() {
             </View>
 
             <View style={s.presetRow}>
-              {['Sayuran Segar', 'Telur Ayam', 'Daging Sapi', 'Bumbu Dapur'].map(preset => (
+              {t.todo.presets.map(preset => (
                 <TouchableOpacity
                   key={preset}
                   style={s.presetChip}
-                  onPress={() => setNewTitle(`Beli ${preset}`)}
+                  onPress={() => setNewTitle(`${t.todo.buyPrefix} ${preset}`)}
                 >
                   <Text style={s.presetChipText}>+ {preset}</Text>
                 </TouchableOpacity>
@@ -517,7 +476,7 @@ export default function TodoAsyncScreen() {
                 onPress={() => setShowAddModal(false)}
                 disabled={isSubmitting}
               >
-                <Text style={s.modalCancelText}>Batal</Text>
+                <Text style={s.modalCancelText}>{t.common.cancel}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[s.modalSaveBtn, isSubmitting && { opacity: 0.7 }]}
@@ -529,7 +488,7 @@ export default function TodoAsyncScreen() {
                 ) : (
                   <>
                     <MaterialIcons name="check" size={18} color="#ffffff" />
-                    <Text style={s.modalSaveText}>Simpan ke Daftar</Text>
+                    <Text style={s.modalSaveText}>{t.todo.saveToList}</Text>
                   </>
                 )}
               </TouchableOpacity>
@@ -541,297 +500,314 @@ export default function TodoAsyncScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#f8fafc',
-  },
-  topSafeArea: {
-    backgroundColor: '#f8fafc',
-  },
+function createStyles(C: AppThemeColors) {
+  return StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: C.background,
+    },
+    topSafeArea: {
+      backgroundColor: C.background,
+    },
 
-  headerContainer: {
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 14 : 8,
-    paddingBottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#f8fafc',
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#064e3b',
-    letterSpacing: -0.4,
-  },
-  roundBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-  },
+    headerContainer: {
+      paddingHorizontal: 16,
+      paddingTop: Platform.OS === 'android' ? 14 : 8,
+      paddingBottom: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: C.background,
+    },
+    headerTitle: {
+      fontSize: 22,
+      fontWeight: '800',
+      color: C.textBrand,
+      letterSpacing: -0.4,
+    },
+    roundBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: C.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.06,
+      shadowRadius: 6,
+      elevation: 2,
+      borderWidth: 1,
+      borderColor: C.borderLight,
+    },
 
-  searchContainer: {
-    paddingHorizontal: 16,
-    marginBottom: 12,
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    height: 44,
-    borderWidth: 1.2,
-    borderColor: '#e2e8f0',
-    borderRadius: 22,
-    paddingHorizontal: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  searchIcon: {
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    color: '#1e293b',
-    paddingVertical: 0,
-  },
-  cameraBtn: {
-    padding: 4,
-  },
+    searchContainer: {
+      paddingHorizontal: 16,
+      marginBottom: 12,
+    },
+    searchBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.surface,
+      height: 44,
+      borderWidth: 1.2,
+      borderColor: C.border,
+      borderRadius: 22,
+      paddingHorizontal: 14,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.04,
+      shadowRadius: 3,
+      elevation: 1,
+    },
+    searchIcon: {
+      marginRight: 8,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 13,
+      color: C.textHeading,
+      paddingVertical: 0,
+    },
+    cameraBtn: {
+      padding: 4,
+    },
 
-  listContainer: {
-    paddingTop: 4,
-  },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    marginHorizontal: 16,
-    marginBottom: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1.5,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-  },
-  cardCompleted: {
-    opacity: 0.65,
-    backgroundColor: '#f8fafc',
-    borderColor: '#e2e8f0',
-  },
-  checkBtn: {
-    marginRight: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardMiddle: {
-    flex: 1,
-    marginRight: 10,
-    justifyContent: 'center',
-  },
-  cardTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#1e293b',
-    lineHeight: 21,
-    letterSpacing: -0.2,
-  },
-  cardTitleCompleted: {
-    textDecorationLine: 'line-through',
-    color: '#94a3b8',
-    fontWeight: '500',
-  },
-  trashBtn: {
-    padding: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+    listContainer: {
+      paddingTop: 4,
+    },
+    card: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.surface,
+      borderRadius: 18,
+      paddingVertical: 14,
+      paddingHorizontal: 16,
+      marginHorizontal: 16,
+      marginBottom: 10,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.04,
+      shadowRadius: 6,
+      elevation: 1.5,
+      borderWidth: 1,
+      borderColor: C.borderLight,
+    },
+    cardCompleted: {
+      opacity: 0.65,
+      backgroundColor: C.surfaceMuted,
+      borderColor: C.border,
+    },
+    checkBtn: {
+      marginRight: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cardMiddle: {
+      flex: 1,
+      marginRight: 10,
+      justifyContent: 'center',
+    },
+    cardTitle: {
+      fontSize: 15,
+      fontWeight: '600',
+      color: C.textHeading,
+      lineHeight: 21,
+      letterSpacing: -0.2,
+    },
+    cardTitleCompleted: {
+      textDecorationLine: 'line-through',
+      color: C.textMuted,
+      fontWeight: '500',
+    },
+    trashBtn: {
+      padding: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
 
-  centerContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 32,
-    marginTop: 40,
-  },
-  loadingText: {
-    marginTop: 14,
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#064e3b',
-  },
-  loadingSubtext: {
-    marginTop: 4,
-    fontSize: 11,
-    color: '#94a3b8',
-  },
-  errorTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#1e293b',
-    marginTop: 12,
-  },
-  errorSubtitle: {
-    fontSize: 12,
-    color: '#64748b',
-    textAlign: 'center',
-    marginTop: 4,
-    marginBottom: 16,
-  },
-  retryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#064e3b',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  retryBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 48,
-    paddingHorizontal: 24,
-  },
-  emptyText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#1e293b',
-    marginTop: 12,
-  },
-  emptySubtext: {
-    fontSize: 12,
-    color: '#64748b',
-    textAlign: 'center',
-    marginTop: 4,
-  },
+    centerContainer: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 32,
+      marginTop: 40,
+    },
+    loadingText: {
+      marginTop: 14,
+      fontSize: 14,
+      fontWeight: '600',
+      color: C.textBrand,
+    },
+    loadingSubtext: {
+      marginTop: 4,
+      fontSize: 11,
+      color: C.textMuted,
+    },
+    errorTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: C.textHeading,
+      marginTop: 12,
+    },
+    errorSubtitle: {
+      fontSize: 12,
+      color: C.textSecondary,
+      textAlign: 'center',
+      marginTop: 4,
+      marginBottom: 16,
+    },
+    retryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: C.primaryDark,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 12,
+    },
+    retryBtnText: {
+      color: '#ffffff',
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    emptyContainer: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 48,
+      paddingHorizontal: 24,
+    },
+    emptyText: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: C.textHeading,
+      marginTop: 12,
+    },
+    emptySubtext: {
+      fontSize: 12,
+      color: C.textSecondary,
+      textAlign: 'center',
+      marginTop: 4,
+    },
+    emptyAddBtn: {
+      marginTop: 16,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: C.primary,
+      paddingHorizontal: 18,
+      paddingVertical: 11,
+      borderRadius: 12,
+    },
+    emptyAddBtnText: {
+      color: '#ffffff',
+      fontSize: 13,
+      fontWeight: '700',
+    },
 
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-  },
-  modalContent: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  modalTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#1e293b',
-  },
-  formGroup: {
-    marginBottom: 12,
-    gap: 6,
-  },
-  formLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  formInput: {
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 14,
-    color: '#1e293b',
-    backgroundColor: '#f8fafc',
-  },
-  presetRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 18,
-  },
-  presetChip: {
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  presetChipText: {
-    fontSize: 11,
-    color: '#475569',
-    fontWeight: '600',
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  modalCancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-  },
-  modalCancelText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  modalSaveBtn: {
-    flex: 1.5,
-    paddingVertical: 12,
-    borderRadius: 14,
-    backgroundColor: '#064e3b',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 6,
-  },
-  modalSaveText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-});
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: C.modalBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 20,
+    },
+    modalContent: {
+      width: '100%',
+      maxWidth: 420,
+      backgroundColor: C.surface,
+      borderRadius: 24,
+      padding: 20,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.15,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 16,
+    },
+    modalTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    modalTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: C.textHeading,
+    },
+    formGroup: {
+      marginBottom: 12,
+      gap: 6,
+    },
+    formLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: C.textSubtle,
+    },
+    formInput: {
+      borderWidth: 1,
+      borderColor: C.borderInput,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      fontSize: 14,
+      color: C.textHeading,
+      backgroundColor: C.surfaceMuted,
+    },
+    presetRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginBottom: 18,
+    },
+    presetChip: {
+      backgroundColor: C.surfaceAlt,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    presetChipText: {
+      fontSize: 11,
+      color: C.textSubtle,
+      fontWeight: '600',
+    },
+    modalActions: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    modalCancelBtn: {
+      flex: 1,
+      paddingVertical: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: C.borderInput,
+      alignItems: 'center',
+      backgroundColor: C.surface,
+    },
+    modalCancelText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: C.textSubtle,
+    },
+    modalSaveBtn: {
+      flex: 1.5,
+      paddingVertical: 12,
+      borderRadius: 14,
+      backgroundColor: C.primaryDark,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexDirection: 'row',
+      gap: 6,
+    },
+    modalSaveText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: '#ffffff',
+    },
+  });
+}

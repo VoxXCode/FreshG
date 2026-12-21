@@ -1,4 +1,5 @@
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 import * as Device from 'expo-device';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Platform } from 'react-native';
@@ -29,7 +30,7 @@ export const notificationService = {
         await Notifications.setNotificationChannelAsync('default', {
           name: 'FreshG Notifications',
           description: 'Notifikasi pengingat bahan kedaluwarsa, resep, dan todo belanja.',
-          importance: Notifications.AndroidImportance.MAX,
+          importance: AndroidImportance.MAX,
           vibrationPattern: [0, 250, 250, 250],
           lightColor: '#006c49',
           sound: 'default',

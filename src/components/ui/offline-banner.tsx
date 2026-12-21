@@ -2,9 +2,11 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useNetworkStatus } from '@/hooks/use-network-status';
+import { useAppTranslation } from '@/constants/translations';
 
 export function OfflineBanner({ onRetryAll }: { onRetryAll?: () => void }) {
   const { isOffline, setSimulatedOffline, simulatedOffline, checkConnection } = useNetworkStatus();
+  const { t } = useAppTranslation();
 
   if (!isOffline) return null;
 
@@ -12,7 +14,7 @@ export function OfflineBanner({ onRetryAll }: { onRetryAll?: () => void }) {
     <View style={s.offlineBar}>
       <View style={s.offlineLeft}>
         <MaterialIcons name="wifi-off" size={18} color="#ffffff" />
-        <Text style={s.offlineTxt}>Mode Offline • Tidak ada koneksi internet</Text>
+        <Text style={s.offlineTxt}>{t.common.offlineBanner}</Text>
       </View>
       <TouchableOpacity
         style={s.reconnectBtn}
@@ -24,7 +26,7 @@ export function OfflineBanner({ onRetryAll }: { onRetryAll?: () => void }) {
         activeOpacity={0.8}
       >
         <MaterialIcons name="refresh" size={14} color="#7c3aed" />
-        <Text style={s.reconnectBtnTxt}>Coba Lagi</Text>
+        <Text style={s.reconnectBtnTxt}>{t.common.tryAgain}</Text>
       </TouchableOpacity>
     </View>
   );

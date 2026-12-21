@@ -19,33 +19,34 @@ import { useRouter } from 'expo-router';
 import { BottomTabInset } from '@/constants/theme';
 import { useIngredients } from '@/hooks/use-ingredients';
 import { useNotificationCenter } from '@/context/notification-context';
+import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
+import { useAppTranslation, type TranslationDictionary } from '@/constants/translations';
 import { ApiStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 import {
   type Category,
   type Ingredient,
   type StorageLocation,
-  type IngredientStatus,
   getDaysUntilExpiry,
   getFreshnessPercent,
 } from '@/types/ingredient';
 
 interface FilterTab {
   id: string;
-  label: string;
+  labelKey: keyof TranslationDictionary['stok']['tabs'];
   type: 'all' | 'category' | 'location' | 'status';
 }
 
 const FILTER_TABS: FilterTab[] = [
-  { id: 'all', label: 'Semua', type: 'all' },
-  { id: 'Sayuran', label: 'Sayuran', type: 'category' },
-  { id: 'Daging & Olahan', label: 'Daging', type: 'category' },
-  { id: 'Buah-buahan', label: 'Buah', type: 'category' },
-  { id: 'Susu & Telur', label: 'Susu & Telur', type: 'category' },
-  { id: 'Bumbu Dapur', label: 'Bumbu', type: 'category' },
-  { id: 'Kulkas', label: 'Kulkas', type: 'location' },
-  { id: 'Freezer', label: 'Freezer', type: 'location' },
-  { id: 'kritis', label: 'Kritis (≤2 Hari)', type: 'status' },
+  { id: 'all', labelKey: 'all', type: 'all' },
+  { id: 'Sayuran', labelKey: 'veggies', type: 'category' },
+  { id: 'Daging & Olahan', labelKey: 'meat', type: 'category' },
+  { id: 'Buah-buahan', labelKey: 'fruits', type: 'category' },
+  { id: 'Susu & Telur', labelKey: 'dairyEggs', type: 'category' },
+  { id: 'Bumbu Dapur', labelKey: 'pantry', type: 'category' },
+  { id: 'Kulkas', labelKey: 'fridge', type: 'location' },
+  { id: 'Freezer', labelKey: 'freezer', type: 'location' },
+  { id: 'kritis', labelKey: 'critical', type: 'status' },
 ];
 
 interface IngredientVisual {
@@ -116,20 +117,28 @@ function getIngredientVisual(name: string, category: Category): IngredientVisual
   }
 }
 
+type StokStyles = ReturnType<typeof createStyles>;
+
 const IngredientCard = React.memo(function IngredientCard({
   item,
   onSelect,
+  s,
+  colors,
+  t,
 }: {
   item: Ingredient;
   onSelect: (item: Ingredient) => void;
+  s: StokStyles;
+  colors: AppThemeColors;
+  t: TranslationDictionary;
 }) {
   const visual = getIngredientVisual(item.name, item.category);
   const daysLeft = getDaysUntilExpiry(item.expiryDate);
   const isUrgent = daysLeft <= 2;
 
-  let timeLabel = `${daysLeft} Hari`;
-  if (daysLeft < 0) timeLabel = 'Kedaluwarsa';
-  else if (daysLeft === 0) timeLabel = 'Hari ini';
+  let timeLabel = `${daysLeft} ${t.stok.daysUnit}`;
+  if (daysLeft < 0) timeLabel = t.stok.expired;
+  else if (daysLeft === 0) timeLabel = t.stok.today;
 
   return (
     <TouchableOpacity
@@ -153,7 +162,7 @@ const IngredientCard = React.memo(function IngredientCard({
           <MaterialIcons
             name="access-time"
             size={13}
-            color={isUrgent ? '#ef4444' : '#64748b'}
+            color={isUrgent ? colors.accentRed : colors.textSecondary}
           />
           <Text style={[s.cardMetaText, isUrgent && s.cardMetaTextAlert]}>
             {timeLabel}
@@ -165,21 +174,29 @@ const IngredientCard = React.memo(function IngredientCard({
         </View>
       </View>
 
-      <MaterialIcons name="chevron-right" size={24} color="#94a3b8" />
+      <MaterialIcons name="chevron-right" size={24} color={colors.textMuted} />
     </TouchableOpacity>
   );
 });
 
 export default function StokScreen() {
   const router = useRouter();
-  const { data, loading, isRetrying, error, refetch } = useIngredients();
+  const { colors } = useAppTheme();
+  const { t } = useAppTranslation();
+  const s = useMemo(() => createStyles(colors), [colors]);
+  const {
+    data,
+    loading,
+    isRetrying,
+    error,
+    refetch,
+    updateIngredient,
+    updateIngredientStatus,
+  } = useIngredients();
   const { addNotification } = useNotificationCenter();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<string>('all');
-
-  const [statusOverrides, setStatusOverrides] = useState<Record<string, IngredientStatus>>({});
-  const [itemOverrides, setItemOverrides] = useState<Record<string, Partial<Ingredient>>>({});
 
   const [selectedItemForDetail, setSelectedItemForDetail] = useState<Ingredient | null>(null);
 
@@ -196,19 +213,9 @@ export default function StokScreen() {
 
   const activeIngredients = useMemo<Ingredient[]>(() => {
     return (data ?? [])
-      .map(i => {
-        let item = { ...i };
-        if (itemOverrides[i.id]) {
-          item = { ...item, ...itemOverrides[i.id] };
-        }
-        if (statusOverrides[i.id]) {
-          item = { ...item, status: statusOverrides[i.id] };
-        }
-        return item;
-      })
       .filter(i => i.status === 'active')
       .sort((a, b) => a.expiryDate.getTime() - b.expiryDate.getTime());
-  }, [data, itemOverrides, statusOverrides]);
+  }, [data]);
 
   const filteredIngredients = useMemo(() => {
     let list = activeIngredients;
@@ -254,34 +261,31 @@ export default function StokScreen() {
   const handleSaveEdit = useCallback(() => {
     if (!editingItem) return;
     if (!editForm.name.trim()) {
-      Alert.alert('Perhatian', 'Nama bahan tidak boleh kosong.');
+      Alert.alert(t.common.attention, t.stok.emptyNameWarning);
       return;
     }
-    setItemOverrides(prev => ({
-      ...prev,
-      [editingItem.id]: {
-        name: editForm.name.trim(),
-        quantity: editForm.quantity.trim() || undefined,
-        storageLocation: editForm.storageLocation,
-      },
-    }));
+    void updateIngredient(editingItem.id, {
+      name: editForm.name.trim(),
+      quantity: editForm.quantity.trim() || undefined,
+      storageLocation: editForm.storageLocation,
+    });
     addNotification({
-      title: `Stok "${editForm.name.trim()}" Diperbarui`,
-      subtitle: `Disimpan di ${editForm.storageLocation}${editForm.quantity.trim() ? ` (${editForm.quantity.trim()})` : ''}.`,
+      title: `"${editForm.name.trim()}" ${t.stok.notifUpdatedTitle}`,
+      subtitle: `${t.stok.notifSavedIn} ${editForm.storageLocation}${editForm.quantity.trim() ? ` (${editForm.quantity.trim()})` : ''}.`,
       iconName: 'fridge-outline',
       iconColor: '#064e3b',
       iconBg: '#dcfce7',
       targetScreen: '/stok',
     });
     setEditingItem(null);
-  }, [editingItem, editForm, addNotification]);
+  }, [editingItem, editForm, updateIngredient, addNotification, t]);
 
   const handleDelete = useCallback((item: Ingredient) => {
     const confirmDelete = () => {
-      setStatusOverrides(prev => ({ ...prev, [item.id]: 'discarded' }));
+      void updateIngredientStatus(item.id, 'discarded');
       addNotification({
-        title: `Bahan "${item.name}" Dihapus`,
-        subtitle: `Bahan dari ${item.storageLocation} telah dihapus dari daftar stok aktif.`,
+        title: `"${item.name}" ${t.stok.notifDeletedTitle}`,
+        subtitle: `${t.stok.notifDeletedSubPrefix} ${item.storageLocation} ${t.stok.notifDeletedSubSuffix}`,
         iconName: 'delete-outline',
         iconColor: '#dc2626',
         iconBg: '#fee2e2',
@@ -290,7 +294,7 @@ export default function StokScreen() {
     };
 
     if (Platform.OS === 'web') {
-      const ok = window.confirm(`Apakah Anda yakin ingin menghapus "${item.name}" dari stok?`);
+      const ok = window.confirm(`${t.stok.deleteConfirmPrefix} "${item.name}" ${t.stok.deleteConfirmSuffix}`);
       if (ok) {
         confirmDelete();
       }
@@ -298,25 +302,25 @@ export default function StokScreen() {
     }
 
     Alert.alert(
-      'Hapus Bahan',
-      `Apakah Anda yakin ingin menghapus "${item.name}" dari stok?`,
+      t.stok.deleteTitle,
+      `${t.stok.deleteConfirmPrefix} "${item.name}" ${t.stok.deleteConfirmSuffix}`,
       [
-        { text: 'Batal', style: 'cancel' },
+        { text: t.common.cancel, style: 'cancel' },
         {
-          text: 'Hapus',
+          text: t.common.delete,
           style: 'destructive',
           onPress: confirmDelete,
         },
       ]
     );
-  }, [addNotification]);
+  }, [updateIngredientStatus, addNotification, t]);
 
   const handleUse = useCallback((item: Ingredient) => {
     const confirmUse = () => {
-      setStatusOverrides(prev => ({ ...prev, [item.id]: 'used' }));
+      void updateIngredientStatus(item.id, 'used');
       addNotification({
-        title: `"${item.name}" Selesai Dimasak 🍳`,
-        subtitle: `Bahan dari ${item.storageLocation} telah ditandai habis digunakan.`,
+        title: `"${item.name}" ${t.stok.notifUsedTitleSuffix}`,
+        subtitle: `${t.stok.notifUsedSubPrefix} ${item.storageLocation} ${t.stok.notifUsedSubSuffix}`,
         iconName: 'pot-steam-outline',
         iconColor: '#16a34a',
         iconBg: '#dcfce7',
@@ -325,7 +329,7 @@ export default function StokScreen() {
     };
 
     if (Platform.OS === 'web') {
-      const ok = window.confirm(`Bahan "${item.name}" sudah digunakan untuk memasak?`);
+      const ok = window.confirm(`${t.stok.useConfirmPrefix} "${item.name}" ${t.stok.useConfirmSuffix}`);
       if (ok) {
         confirmUse();
       }
@@ -333,33 +337,33 @@ export default function StokScreen() {
     }
 
     Alert.alert(
-      'Tandai Digunakan',
-      `Bahan "${item.name}" sudah digunakan untuk memasak?`,
+      t.stok.useTitle,
+      `${t.stok.useConfirmPrefix} "${item.name}" ${t.stok.useConfirmSuffix}`,
       [
-        { text: 'Batal', style: 'cancel' },
+        { text: t.common.cancel, style: 'cancel' },
         {
-          text: 'Ya, Digunakan',
+          text: t.stok.useConfirmBtn,
           onPress: confirmUse,
         },
       ]
     );
-  }, [addNotification]);
+  }, [updateIngredientStatus, addNotification, t]);
 
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" backgroundColor="#f8fafc" />
+      <StatusBar barStyle={colors.statusBarStyle} />
       <SafeAreaView edges={['top']} style={s.topSafeArea} />
 
       <View style={s.headerContainer}>
-        <Text style={s.headerTitle}>Stok Bahan</Text>
+        <Text style={s.headerTitle}>{t.stok.title}</Text>
 
         <TouchableOpacity
           style={s.roundBtn}
           activeOpacity={0.8}
           onPress={() => router.push('/scan')}
-          accessibilityLabel="Tambah atau Pindai Bahan"
+          accessibilityLabel={t.stok.scanA11y}
         >
-          <MaterialCommunityIcons name="camera-plus-outline" size={20} color="#1e293b" />
+          <MaterialCommunityIcons name="camera-plus-outline" size={20} color={colors.textHeading} />
         </TouchableOpacity>
       </View>
 
@@ -367,11 +371,11 @@ export default function StokScreen() {
 
       <View style={s.searchContainer}>
         <View style={s.searchBar}>
-          <Feather name="search" size={17} color="#064e3b" style={s.searchIcon} />
+          <Feather name="search" size={17} color={colors.textBrand} style={s.searchIcon} />
           <TextInput
             style={s.searchInput}
-            placeholder="Cari stok bahan makanan..."
-            placeholderTextColor="#94a3b8"
+            placeholder={t.stok.searchPlaceholder}
+            placeholderTextColor={colors.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
             returnKeyType="search"
@@ -383,7 +387,7 @@ export default function StokScreen() {
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               style={{ marginRight: 4 }}
             >
-              <MaterialIcons name="close" size={18} color="#94a3b8" />
+              <MaterialIcons name="close" size={18} color={colors.textMuted} />
             </TouchableOpacity>
           )}
         </View>
@@ -410,7 +414,7 @@ export default function StokScreen() {
                     isActive ? s.filterChipTextActive : s.filterChipTextInactive,
                   ]}
                 >
-                  {tab.label}
+                  {t.stok.tabs[tab.labelKey]}
                 </Text>
               </TouchableOpacity>
             );
@@ -429,22 +433,61 @@ export default function StokScreen() {
           loading={loading}
           isRetrying={isRetrying}
           error={error}
-          isEmpty={!loading && !error && filteredIngredients.length === 0}
-          emptyTitle="Tidak Ada Bahan Ditemukan"
-          emptyMessage={
-            searchQuery.trim()
-              ? `Tidak ada stok yang cocok dengan kata kunci "${searchQuery}".`
-              : 'Stok bahan makanan untuk kategori ini masih kosong.'
-          }
+          isEmpty={false}
           onRetry={refetch}
         >
-          {filteredIngredients.map(item => (
-            <IngredientCard
-              key={item.id}
-              item={item}
-              onSelect={handleSelectDetail}
-            />
-          ))}
+          {activeIngredients.length === 0 && !searchQuery.trim() && activeTab === 'all' ? (
+            <View style={s.emptyStateWrap}>
+              <View style={s.emptyStateCard}>
+                <View style={s.emptyIconBadge}>
+                  <MaterialCommunityIcons
+                    name="fridge-outline"
+                    size={38}
+                    color={colors.primary}
+                  />
+                </View>
+                <Text style={s.emptyStateTitle}>{t.stok.emptyStockTitle}</Text>
+                <Text style={s.emptyStateDesc}>{t.stok.emptyStockSub}</Text>
+                <TouchableOpacity
+                  style={s.emptyAddBtn}
+                  activeOpacity={0.85}
+                  onPress={() => router.push('/scan')}
+                >
+                  <MaterialCommunityIcons name="camera-plus-outline" size={18} color="#ffffff" />
+                  <Text style={s.emptyAddBtnTxt}>{t.stok.addIngredientBtn}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : filteredIngredients.length === 0 ? (
+            <View style={s.emptyStateWrap}>
+              <View style={s.emptyStateCard}>
+                <View style={[s.emptyIconBadge, { backgroundColor: colors.surfaceAlt }]}>
+                  <MaterialCommunityIcons
+                    name="inbox-remove-outline"
+                    size={36}
+                    color={colors.textSecondary}
+                  />
+                </View>
+                <Text style={s.emptyStateTitle}>{t.stok.emptyTitle}</Text>
+                <Text style={s.emptyStateDesc}>
+                  {searchQuery.trim()
+                    ? `${t.stok.emptySearchPrefix} "${searchQuery}".`
+                    : t.stok.emptyCategoryMsg}
+                </Text>
+              </View>
+            </View>
+          ) : (
+            filteredIngredients.map(item => (
+              <IngredientCard
+                key={item.id}
+                item={item}
+                onSelect={handleSelectDetail}
+                s={s}
+                colors={colors}
+                t={t}
+              />
+            ))
+          )}
         </ApiStateView>
       </ScrollView>
 
@@ -488,8 +531,8 @@ export default function StokScreen() {
                             {item.category}
                           </Text>
                         </View>
-                        <View style={[s.detailTag, { backgroundColor: '#f1f5f9' }]}>
-                          <Text style={[s.detailTagText, { color: '#475569' }]}>
+                        <View style={[s.detailTag, { backgroundColor: colors.surfaceAlt }]}>
+                          <Text style={[s.detailTagText, { color: colors.textSubtle }]}>
                             {item.storageLocation}
                           </Text>
                         </View>
@@ -500,32 +543,32 @@ export default function StokScreen() {
                       onPress={() => setSelectedItemForDetail(null)}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                      <MaterialIcons name="close" size={20} color="#64748b" />
+                      <MaterialIcons name="close" size={20} color={colors.textSecondary} />
                     </TouchableOpacity>
                   </View>
 
                   <View style={s.detailStatsCard}>
                     <View style={s.detailStatItem}>
-                      <Text style={s.detailStatLabel}>Masa Simpan</Text>
-                      <Text style={[s.detailStatValue, isUrgent && { color: '#ef4444' }]}>
+                      <Text style={s.detailStatLabel}>{t.stok.shelfLife}</Text>
+                      <Text style={[s.detailStatValue, isUrgent && { color: colors.accentRed }]}>
                         {daysLeft <= 0
                           ? daysLeft === 0
-                            ? 'Hari ini'
-                            : 'Kedaluwarsa'
-                          : `${daysLeft} Hari Lagi`}
+                            ? t.stok.today
+                            : t.stok.expired
+                          : `${daysLeft} ${t.stok.daysLeftSuffix}`}
                       </Text>
                     </View>
                     <View style={s.detailStatDivider} />
                     <View style={s.detailStatItem}>
-                      <Text style={s.detailStatLabel}>Kondisi</Text>
-                      <Text style={[s.detailStatValue, isUrgent ? { color: '#ef4444' } : { color: '#16a34a' }]}>
-                        {isUrgent ? 'Segera Olah' : `${percent}% Segar`}
+                      <Text style={s.detailStatLabel}>{t.stok.condition}</Text>
+                      <Text style={[s.detailStatValue, isUrgent ? { color: colors.accentRed } : { color: colors.primary }]}>
+                        {isUrgent ? t.stok.cookSoon : `${percent}${t.stok.freshSuffix}`}
                       </Text>
                     </View>
                     <View style={s.detailStatDivider} />
                     <View style={s.detailStatItem}>
-                      <Text style={s.detailStatLabel}>Jumlah</Text>
-                      <Text style={s.detailStatValue}>{item.quantity ?? '1 Porsi'}</Text>
+                      <Text style={s.detailStatLabel}>{t.stok.quantity}</Text>
+                      <Text style={s.detailStatValue}>{item.quantity ?? t.stok.defaultPortion}</Text>
                     </View>
                   </View>
 
@@ -539,7 +582,7 @@ export default function StokScreen() {
                       }}
                     >
                       <MaterialCommunityIcons name="chef-hat" size={20} color="#ffffff" />
-                      <Text style={s.actionBtnPrimaryText}>Tandai Sudah Digunakan</Text>
+                      <Text style={s.actionBtnPrimaryText}>{t.stok.markAsUsed}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -550,8 +593,8 @@ export default function StokScreen() {
                         router.push('/');
                       }}
                     >
-                      <MaterialIcons name="lightbulb-outline" size={20} color="#064e3b" />
-                      <Text style={s.actionBtnSecondaryText}>Cari Ide Resep Olahan Sisa</Text>
+                      <MaterialIcons name="lightbulb-outline" size={20} color={colors.textBrand} />
+                      <Text style={s.actionBtnSecondaryText}>{t.stok.findLeftoverRecipes}</Text>
                     </TouchableOpacity>
 
                     <View style={s.actionBtnRow}>
@@ -563,8 +606,8 @@ export default function StokScreen() {
                           handleOpenEdit(item);
                         }}
                       >
-                        <MaterialIcons name="edit" size={18} color="#475569" />
-                        <Text style={s.actionBtnOutlineText}>Edit</Text>
+                        <MaterialIcons name="edit" size={18} color={colors.textSubtle} />
+                        <Text style={s.actionBtnOutlineText}>{t.common.edit}</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -575,8 +618,8 @@ export default function StokScreen() {
                           handleDelete(item);
                         }}
                       >
-                        <MaterialIcons name="delete-outline" size={18} color="#ef4444" />
-                        <Text style={s.actionBtnDestructiveText}>Hapus</Text>
+                        <MaterialIcons name="delete-outline" size={18} color={colors.accentRed} />
+                        <Text style={s.actionBtnDestructiveText}>{t.common.delete}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -601,41 +644,41 @@ export default function StokScreen() {
           <View style={s.editModalContent}>
             <View style={s.editModalHeader}>
               <View style={s.editModalTitleRow}>
-                <MaterialIcons name="edit" size={20} color="#064e3b" />
-                <Text style={s.editModalTitle}>Edit Bahan</Text>
+                <MaterialIcons name="edit" size={20} color={colors.textBrand} />
+                <Text style={s.editModalTitle}>{t.stok.editIngredient}</Text>
               </View>
               <TouchableOpacity
                 onPress={() => setEditingItem(null)}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <MaterialIcons name="close" size={22} color="#64748b" />
+                <MaterialIcons name="close" size={22} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
             <View style={s.editFormGroup}>
-              <Text style={s.editLabel}>Nama Bahan</Text>
+              <Text style={s.editLabel}>{t.stok.ingredientName}</Text>
               <TextInput
                 style={s.editInput}
                 value={editForm.name}
                 onChangeText={text => setEditForm(prev => ({ ...prev, name: text }))}
-                placeholder="Contoh: Bayam Hijau"
-                placeholderTextColor="#94a3b8"
+                placeholder={t.stok.ingredientNamePlaceholder}
+                placeholderTextColor={colors.textMuted}
               />
             </View>
 
             <View style={s.editFormGroup}>
-              <Text style={s.editLabel}>Jumlah / Takaran</Text>
+              <Text style={s.editLabel}>{t.stok.quantityLabel}</Text>
               <TextInput
                 style={s.editInput}
                 value={editForm.quantity}
                 onChangeText={text => setEditForm(prev => ({ ...prev, quantity: text }))}
-                placeholder="Contoh: 2 Ikat"
-                placeholderTextColor="#94a3b8"
+                placeholder={t.stok.quantityPlaceholder}
+                placeholderTextColor={colors.textMuted}
               />
             </View>
 
             <View style={s.editFormGroup}>
-              <Text style={s.editLabel}>Zona Penyimpanan</Text>
+              <Text style={s.editLabel}>{t.stok.storageZone}</Text>
               <View style={s.editLocRow}>
                 {(['Kulkas', 'Freezer', 'Suhu Ruang'] as StorageLocation[]).map(loc => {
                   const isSelected = editForm.storageLocation === loc;
@@ -659,7 +702,7 @@ export default function StokScreen() {
                 onPress={() => setEditingItem(null)}
                 activeOpacity={0.8}
               >
-                <Text style={s.editCancelTxt}>Batal</Text>
+                <Text style={s.editCancelTxt}>{t.common.cancel}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={s.editSaveBtn}
@@ -667,7 +710,7 @@ export default function StokScreen() {
                 activeOpacity={0.8}
               >
                 <MaterialIcons name="check" size={16} color="#ffffff" />
-                <Text style={s.editSaveTxt}>Simpan</Text>
+                <Text style={s.editSaveTxt}>{t.common.save}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -677,459 +720,521 @@ export default function StokScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#f8fafc',
-  },
-  topSafeArea: {
-    backgroundColor: '#f8fafc',
-  },
+function createStyles(C: AppThemeColors) {
+  return StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: C.background,
+    },
+    topSafeArea: {
+      backgroundColor: C.background,
+    },
 
-  headerContainer: {
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 14 : 8,
-    paddingBottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#f8fafc',
-  },
-  roundBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#064e3b',
-    letterSpacing: -0.4,
-  },
+    headerContainer: {
+      paddingHorizontal: 16,
+      paddingTop: Platform.OS === 'android' ? 14 : 8,
+      paddingBottom: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: C.background,
+    },
+    roundBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: C.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.06,
+      shadowRadius: 6,
+      elevation: 2,
+      borderWidth: 1,
+      borderColor: C.borderLight,
+    },
+    headerTitle: {
+      fontSize: 22,
+      fontWeight: '800',
+      color: C.textBrand,
+      letterSpacing: -0.4,
+    },
 
-  searchContainer: {
-    paddingHorizontal: 16,
-    marginBottom: 14,
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    height: 44,
-    borderWidth: 1.2,
-    borderColor: '#e2e8f0',
-    borderRadius: 22,
-    paddingHorizontal: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  searchIcon: {
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    color: '#1e293b',
-    paddingVertical: 0,
-  },
-  cameraBtn: {
-    padding: 4,
-  },
+    searchContainer: {
+      paddingHorizontal: 16,
+      marginBottom: 14,
+    },
+    searchBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.surface,
+      height: 44,
+      borderWidth: 1.2,
+      borderColor: C.border,
+      borderRadius: 22,
+      paddingHorizontal: 14,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.04,
+      shadowRadius: 3,
+      elevation: 1,
+    },
+    searchIcon: {
+      marginRight: 8,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 13,
+      color: C.textHeading,
+      paddingVertical: 0,
+    },
+    cameraBtn: {
+      padding: 4,
+    },
 
-  filterContainer: {
-    marginBottom: 14,
-  },
-  filterScroll: {
-    paddingHorizontal: 16,
-    gap: 10,
-  },
-  filterChip: {
-    paddingHorizontal: 18,
-    paddingVertical: 9,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterChipActive: {
-    backgroundColor: '#18181b',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  filterChipInactive: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  filterChipText: {
-    fontSize: 13,
-  },
-  filterChipTextActive: {
-    color: '#ffffff',
-    fontWeight: '700',
-  },
-  filterChipTextInactive: {
-    color: '#475569',
-    fontWeight: '600',
-  },
+    filterContainer: {
+      marginBottom: 14,
+    },
+    filterScroll: {
+      paddingHorizontal: 16,
+      gap: 10,
+    },
+    filterChip: {
+      paddingHorizontal: 18,
+      paddingVertical: 9,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    filterChipActive: {
+      backgroundColor: C.chipActiveBg,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.12,
+      shadowRadius: 4,
+      elevation: 2,
+    },
+    filterChipInactive: {
+      backgroundColor: C.surface,
+      borderWidth: 1,
+      borderColor: C.border,
+    },
+    filterChipText: {
+      fontSize: 13,
+    },
+    filterChipTextActive: {
+      color: C.chipActiveText,
+      fontWeight: '700',
+    },
+    filterChipTextInactive: {
+      color: C.textSubtle,
+      fontWeight: '600',
+    },
 
-  listContainer: {
-    paddingTop: 2,
-  },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    marginHorizontal: 16,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-  },
-  cardThumbnail: {
-    width: 58,
-    height: 58,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardMiddle: {
-    flex: 1,
-    marginLeft: 14,
-    marginRight: 8,
-    justifyContent: 'center',
-    gap: 5,
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#1e293b',
-    letterSpacing: -0.2,
-  },
-  cardMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  cardMetaText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#64748b',
-  },
-  cardMetaTextAlert: {
-    color: '#ef4444',
-    fontWeight: '700',
-  },
-  cardMetaDot: {
-    fontSize: 10,
-    color: '#cbd5e1',
-    marginHorizontal: 2,
-  },
+    listContainer: {
+      paddingTop: 2,
+    },
+    card: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.surface,
+      borderRadius: 22,
+      paddingVertical: 12,
+      paddingHorizontal: 14,
+      marginHorizontal: 16,
+      marginBottom: 12,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.05,
+      shadowRadius: 8,
+      elevation: 2,
+      borderWidth: 1,
+      borderColor: C.borderLight,
+    },
+    cardThumbnail: {
+      width: 58,
+      height: 58,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cardMiddle: {
+      flex: 1,
+      marginLeft: 14,
+      marginRight: 8,
+      justifyContent: 'center',
+      gap: 5,
+    },
+    cardTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: C.textHeading,
+      letterSpacing: -0.2,
+    },
+    cardMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    cardMetaText: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: C.textSecondary,
+    },
+    cardMetaTextAlert: {
+      color: C.accentRed,
+      fontWeight: '700',
+    },
+    cardMetaDot: {
+      fontSize: 10,
+      color: C.textMuted,
+      marginHorizontal: 2,
+    },
 
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'flex-end',
-  },
-  detailSheetContainer: {
-    backgroundColor: '#ffffff',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  sheetHandleBar: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#e2e8f0',
-    alignSelf: 'center',
-    marginBottom: 16,
-  },
-  detailHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 18,
-  },
-  detailThumbnail: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  detailHeaderTextCol: {
-    flex: 1,
-    marginLeft: 14,
-    gap: 6,
-  },
-  detailItemName: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#1e293b',
-  },
-  detailBadgeRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  detailTag: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  detailTagText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  detailCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#f1f5f9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  detailStatsCard: {
-    flexDirection: 'row',
-    backgroundColor: '#f8fafc',
-    borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 20,
-    alignItems: 'center',
-    justifyContent: 'space-around',
-  },
-  detailStatItem: {
-    alignItems: 'center',
-    gap: 4,
-    flex: 1,
-  },
-  detailStatLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748b',
-  },
-  detailStatValue: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#1e293b',
-  },
-  detailStatDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: '#e2e8f0',
-  },
-  detailActions: {
-    gap: 10,
-  },
-  actionBtnPrimary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#064e3b',
-    paddingVertical: 14,
-    borderRadius: 16,
-    gap: 8,
-  },
-  actionBtnPrimaryText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  actionBtnSecondary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#dcfce7',
-    paddingVertical: 13,
-    borderRadius: 16,
-    gap: 8,
-  },
-  actionBtnSecondaryText: {
-    color: '#064e3b',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  actionBtnRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 4,
-  },
-  actionBtnOutline: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    paddingVertical: 12,
-    borderRadius: 14,
-    gap: 6,
-  },
-  actionBtnOutlineText: {
-    color: '#475569',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  actionBtnDestructive: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fee2e2',
-    paddingVertical: 12,
-    borderRadius: 14,
-    gap: 6,
-  },
-  actionBtnDestructiveText: {
-    color: '#ef4444',
-    fontSize: 13,
-    fontWeight: '700',
-  },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: C.modalBackdrop,
+      justifyContent: 'flex-end',
+    },
+    detailSheetContainer: {
+      backgroundColor: C.surface,
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      paddingHorizontal: 20,
+      paddingTop: 12,
+      paddingBottom: Platform.OS === 'ios' ? 36 : 24,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: -4 },
+      shadowOpacity: 0.1,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    sheetHandleBar: {
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: C.border,
+      alignSelf: 'center',
+      marginBottom: 16,
+    },
+    detailHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 18,
+    },
+    detailThumbnail: {
+      width: 64,
+      height: 64,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    detailHeaderTextCol: {
+      flex: 1,
+      marginLeft: 14,
+      gap: 6,
+    },
+    detailItemName: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: C.textHeading,
+    },
+    detailBadgeRow: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    detailTag: {
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 8,
+    },
+    detailTagText: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    detailCloseBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: C.surfaceAlt,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    detailStatsCard: {
+      flexDirection: 'row',
+      backgroundColor: C.surfaceMuted,
+      borderRadius: 16,
+      paddingVertical: 14,
+      paddingHorizontal: 12,
+      borderWidth: 1,
+      borderColor: C.border,
+      marginBottom: 20,
+      alignItems: 'center',
+      justifyContent: 'space-around',
+    },
+    detailStatItem: {
+      alignItems: 'center',
+      gap: 4,
+      flex: 1,
+    },
+    detailStatLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: C.textSecondary,
+    },
+    detailStatValue: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: C.textHeading,
+    },
+    detailStatDivider: {
+      width: 1,
+      height: 24,
+      backgroundColor: C.border,
+    },
+    detailActions: {
+      gap: 10,
+    },
+    actionBtnPrimary: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.primaryDark,
+      paddingVertical: 14,
+      borderRadius: 16,
+      gap: 8,
+    },
+    actionBtnPrimaryText: {
+      color: '#ffffff',
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    actionBtnSecondary: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.primaryLight,
+      paddingVertical: 13,
+      borderRadius: 16,
+      gap: 8,
+    },
+    actionBtnSecondaryText: {
+      color: C.textBrand,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    actionBtnRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 4,
+    },
+    actionBtnOutline: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.surface,
+      borderWidth: 1,
+      borderColor: C.borderInput,
+      paddingVertical: 12,
+      borderRadius: 14,
+      gap: 6,
+    },
+    actionBtnOutlineText: {
+      color: C.textSubtle,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    actionBtnDestructive: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.tagRedBg,
+      paddingVertical: 12,
+      borderRadius: 14,
+      gap: 6,
+    },
+    actionBtnDestructiveText: {
+      color: C.accentRed,
+      fontSize: 13,
+      fontWeight: '700',
+    },
 
-  editModalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-  },
-  editModalContent: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  editModalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 18,
-  },
-  editModalTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  editModalTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#1e293b',
-  },
-  editFormGroup: {
-    marginBottom: 14,
-    gap: 6,
-  },
-  editLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  editInput: {
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: '#1e293b',
-    backgroundColor: '#f8fafc',
-  },
-  editLocRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  editLocBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#ffffff',
-  },
-  editLocBtnActive: {
-    borderColor: '#064e3b',
-    backgroundColor: '#dcfce7',
-  },
-  editLocTxt: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748b',
-  },
-  editLocTxtActive: {
-    color: '#064e3b',
-    fontWeight: '700',
-  },
-  editActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 18,
-  },
-  editCancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-  },
-  editCancelTxt: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  editSaveBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 14,
-    backgroundColor: '#064e3b',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 6,
-  },
-  editSaveTxt: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-});
+    editModalBackdrop: {
+      flex: 1,
+      backgroundColor: C.modalBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 20,
+    },
+    editModalContent: {
+      width: '100%',
+      maxWidth: 420,
+      backgroundColor: C.surface,
+      borderRadius: 24,
+      padding: 20,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.15,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    editModalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 18,
+    },
+    editModalTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    editModalTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: C.textHeading,
+    },
+    editFormGroup: {
+      marginBottom: 14,
+      gap: 6,
+    },
+    editLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: C.textSubtle,
+    },
+    editInput: {
+      borderWidth: 1,
+      borderColor: C.borderInput,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 14,
+      color: C.textHeading,
+      backgroundColor: C.surfaceMuted,
+    },
+    editLocRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    editLocBtn: {
+      flex: 1,
+      paddingVertical: 9,
+      borderRadius: 10,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.surface,
+    },
+    editLocBtnActive: {
+      borderColor: C.primary,
+      backgroundColor: C.primaryLight,
+    },
+    editLocTxt: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: C.textSecondary,
+    },
+    editLocTxtActive: {
+      color: C.textBrand,
+      fontWeight: '700',
+    },
+    editActions: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 18,
+    },
+    editCancelBtn: {
+      flex: 1,
+      paddingVertical: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: C.borderInput,
+      alignItems: 'center',
+      backgroundColor: C.surface,
+    },
+    editCancelTxt: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: C.textSubtle,
+    },
+    editSaveBtn: {
+      flex: 1,
+      paddingVertical: 12,
+      borderRadius: 14,
+      backgroundColor: C.primaryDark,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexDirection: 'row',
+      gap: 6,
+    },
+    editSaveTxt: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: '#ffffff',
+    },
+    emptyStateWrap: {
+      paddingVertical: 32,
+      paddingHorizontal: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    emptyStateCard: {
+      width: '100%',
+      maxWidth: 360,
+      backgroundColor: C.surface,
+      borderRadius: 22,
+      paddingVertical: 28,
+      paddingHorizontal: 20,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: C.borderLight,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.05,
+      shadowRadius: 6,
+      elevation: 2,
+    },
+    emptyIconBadge: {
+      width: 72,
+      height: 72,
+      borderRadius: 36,
+      backgroundColor: C.primarySoftBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 16,
+    },
+    emptyStateTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: C.textPrimary,
+      textAlign: 'center',
+      marginBottom: 6,
+    },
+    emptyStateDesc: {
+      fontSize: 13,
+      color: C.textSecondary,
+      textAlign: 'center',
+      lineHeight: 19,
+      marginBottom: 18,
+    },
+    emptyAddBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: C.primary,
+      paddingHorizontal: 20,
+      paddingVertical: 12,
+      borderRadius: 14,
+    },
+    emptyAddBtnTxt: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: '#ffffff',
+    },
+  });
+}

@@ -1,21 +1,24 @@
-import { useRef, useMemo } from 'react';
+import { useRef, useMemo, useEffect, useCallback } from 'react';
 import { View, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import { MaterialIcons, Feather } from '@expo/vector-icons';
-import { generateMapHtml } from '@/utils/map-html';
-import type { LocationCoordinates, GeofenceArea } from '@/types/location';
+import { generateMapHtml, type MapStorePoint } from '@/utils/map-html';
+import type { LocationCoordinates } from '@/types/location';
 
 interface LocationMapProps {
   userLocation: LocationCoordinates | null;
-  geofence: GeofenceArea;
-  isInsideGeofence: boolean;
-  onCenterUser?: () => void;
+  stores?: MapStorePoint[];
+  selectedStoreId?: string | null;
+  onSelectStore?: (storeId: string) => void;
+  isDarkMode?: boolean;
   height?: number;
 }
 
 export default function LocationMap({
   userLocation,
-  geofence,
-  isInsideGeofence,
+  stores = [],
+  selectedStoreId = null,
+  onSelectStore,
+  isDarkMode = false,
   height = 280,
 }: LocationMapProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -23,33 +26,73 @@ export default function LocationMap({
   const htmlContent = useMemo(() => {
     return generateMapHtml({
       userLocation,
-      geofence,
-      zoom: 15,
-      isInsideGeofence,
+      stores,
+      selectedStoreId: null,
+      isDarkMode,
+      zoom: 13,
     });
-  }, [userLocation, geofence, isInsideGeofence]);
+  }, [userLocation, stores, isDarkMode]);
 
-  const sendMapCommand = (action: string, extra: Record<string, any> = {}) => {
+  const sendMapCommand = useCallback((action: string, extra: Record<string, unknown> = {}) => {
     if (!iframeRef.current || !iframeRef.current.contentWindow) return;
     const msg = JSON.stringify({ action, ...extra });
     iframeRef.current.contentWindow.postMessage(msg, '*');
-  };
+  }, []);
 
-  const handleCenterUser = () => {
-    if (userLocation) {
-      sendMapCommand('centerUser', { lat: userLocation.latitude, lng: userLocation.longitude });
+  useEffect(() => {
+    if (selectedStoreId) {
+      sendMapCommand('focusStore', { storeId: selectedStoreId });
+    } else {
+      sendMapCommand('clearHighlight');
     }
-  };
+  }, [selectedStoreId, sendMapCommand]);
 
-  const handleCenterCampus = () => {
-    sendMapCommand('centerCampus');
-  };
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleMessage = (event: MessageEvent) => {
+      if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) {
+        return;
+      }
+      try {
+        const payload =
+          typeof event.data === 'string'
+            ? (JSON.parse(event.data) as { type?: string; storeId?: string })
+            : (event.data as { type?: string; storeId?: string });
+        if (payload?.type === 'selectStore' && payload.storeId && onSelectStore) {
+          onSelectStore(payload.storeId);
+        }
+      } catch {
+        // Ignore unrelated window messages
+      }
+    };
 
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [onSelectStore]);
+
+  const handleCenterUser = () => sendMapCommand('centerUser');
+  const handleFitNearest = () => sendMapCommand('fitNearest');
   const handleZoomIn = () => sendMapCommand('zoomIn');
   const handleZoomOut = () => sendMapCommand('zoomOut');
 
+  const overlayBg = isDarkMode ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.95)';
+  const overlayBorder = isDarkMode ? '#334155' : '#e2e8f0';
+  const titleColor = isDarkMode ? '#f8fafc' : '#0b1c30';
+  const subColor = isDarkMode ? '#94a3b8' : '#64748b';
+  const iconColor = isDarkMode ? '#e2e8f0' : '#0b1c30';
+  const brandColor = isDarkMode ? '#4ade80' : '#006c49';
+
   return (
-    <View style={[styles.container, { height }]}>
+    <View
+      style={[
+        styles.container,
+        {
+          height,
+          borderColor: isDarkMode ? '#334155' : '#bbcabf',
+          backgroundColor: isDarkMode ? '#0f172a' : '#eff4ff',
+        },
+      ]}
+    >
       {/* @ts-ignore */}
       <iframe
         ref={iframeRef}
@@ -58,39 +101,51 @@ export default function LocationMap({
           width: '100%',
           height: '100%',
           border: 'none',
-          backgroundColor: '#eff4ff',
+          backgroundColor: isDarkMode ? '#0f172a' : '#eff4ff',
         }}
-        title="Interactive Location Map"
+        title="Peta Toko Terdekat Malang"
       />
 
-      <View style={styles.overlayBadge}>
+      <View style={[styles.overlayBadge, { backgroundColor: overlayBg, borderColor: overlayBorder }]}>
         <View style={styles.badgeDot} />
         <View>
-          <Text style={styles.badgeTitle}>Lokasi Saya</Text>
-          <Text style={styles.badgeCoords}>
+          <Text style={[styles.badgeTitle, { color: titleColor }]}>Lokasi Saya</Text>
+          <Text style={[styles.badgeCoords, { color: subColor }]}>
             {userLocation
-              ? `Lat: ${userLocation.latitude.toFixed(4)}, Lng: ${userLocation.longitude.toFixed(4)}`
+              ? `${userLocation.latitude.toFixed(4)}, ${userLocation.longitude.toFixed(4)}`
               : 'Menunggu GPS...'}
           </Text>
         </View>
       </View>
 
       <View style={styles.controlsCol}>
-        <TouchableOpacity style={styles.ctrlBtn} onPress={handleCenterUser} activeOpacity={0.8}>
-          <MaterialIcons name="my-location" size={20} color="#006c49" />
+        <TouchableOpacity
+          style={[styles.ctrlBtn, { backgroundColor: overlayBg, borderColor: overlayBorder }]}
+          onPress={handleCenterUser}
+          activeOpacity={0.8}
+          accessibilityLabel="Pusatkan ke Lokasi Saya"
+        >
+          <MaterialIcons name="my-location" size={20} color={brandColor} />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.ctrlBtn} onPress={handleCenterCampus} activeOpacity={0.8}>
-          <MaterialIcons name="school" size={20} color="#4f46e5" />
+        <TouchableOpacity
+          style={[styles.ctrlBtn, { backgroundColor: overlayBg, borderColor: overlayBorder }]}
+          onPress={handleFitNearest}
+          activeOpacity={0.8}
+          accessibilityLabel="Tampilkan Toko Terdekat"
+        >
+          <MaterialIcons name="zoom-out-map" size={20} color="#0284c7" />
         </TouchableOpacity>
 
-        <View style={styles.zoomGroup}>
+        <View
+          style={[styles.zoomGroup, { backgroundColor: overlayBg, borderColor: overlayBorder }]}
+        >
           <TouchableOpacity style={styles.zoomBtn} onPress={handleZoomIn} activeOpacity={0.8}>
-            <Feather name="plus" size={18} color="#0b1c30" />
+            <Feather name="plus" size={18} color={iconColor} />
           </TouchableOpacity>
-          <View style={styles.zoomDivider} />
+          <View style={[styles.zoomDivider, { backgroundColor: overlayBorder }]} />
           <TouchableOpacity style={styles.zoomBtn} onPress={handleZoomOut} activeOpacity={0.8}>
-            <Feather name="minus" size={18} color="#0b1c30" />
+            <Feather name="minus" size={18} color={iconColor} />
           </TouchableOpacity>
         </View>
       </View>
@@ -104,9 +159,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#bbcabf',
     position: 'relative',
-    backgroundColor: '#eff4ff',
   },
   overlayBadge: {
     position: 'absolute',
@@ -115,7 +168,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 12,
@@ -125,7 +177,6 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 3,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
   badgeDot: {
     width: 8,
@@ -136,11 +187,9 @@ const styles = StyleSheet.create({
   badgeTitle: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#0b1c30',
   },
   badgeCoords: {
     fontSize: 10,
-    color: '#64748b',
     fontWeight: '500',
   },
   controlsCol: {
@@ -153,7 +202,6 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
@@ -162,10 +210,8 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
     elevation: 3,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
   zoomGroup: {
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
     borderRadius: 10,
     overflow: 'hidden',
     shadowColor: '#000',
@@ -174,7 +220,6 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
     elevation: 3,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
   zoomBtn: {
     width: 38,
@@ -184,7 +229,5 @@ const styles = StyleSheet.create({
   },
   zoomDivider: {
     height: 1,
-    backgroundColor: '#e2e8f0',
   },
 });
-

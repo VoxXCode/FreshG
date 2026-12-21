@@ -7,9 +7,24 @@ export interface UseAppStateOptions {
   onChange?: (nextState: AppStateStatus, previousState: AppStateStatus) => void;
 }
 
+function normalizeAppState(state: string | null | undefined): AppStateStatus {
+  if (
+    state === 'active' ||
+    state === 'background' ||
+    state === 'inactive' ||
+    state === 'extension' ||
+    state === 'unknown'
+  ) {
+    return state;
+  }
+  return 'unknown';
+}
+
 export function useAppState(options: UseAppStateOptions = {}) {
-  const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
-  const previousStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const [appState, setAppState] = useState<AppStateStatus>(() =>
+    normalizeAppState(AppState.currentState)
+  );
+  const previousStateRef = useRef<AppStateStatus>(normalizeAppState(AppState.currentState));
 
   const onForegroundRef = useRef(options.onForeground);
   const onBackgroundRef = useRef(options.onBackground);

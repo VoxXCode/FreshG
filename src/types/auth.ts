@@ -13,13 +13,19 @@ export interface LoginResponseDTO {
   user: UserProfileDTO;
 }
 
+export interface LoginResult {
+  success: boolean;
+  error?: string;
+}
+
 export interface AuthContextValue {
   user: UserProfile | null;
   rawUser: UserProfileDTO | null;
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (credentials: LoginCredentials) => Promise<{ success: boolean; error?: string }>;
+  login: (credentials: LoginCredentials) => Promise<LoginResult>;
+  loginWithQuickAccess: () => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   updateProfile: (updates: UpdateUserProfileInput) => Promise<void>;
 }
