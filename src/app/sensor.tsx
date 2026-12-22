@@ -12,6 +12,7 @@ import { Image } from 'expo-image';
 import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
+import { BottomTabInset } from '@/constants/theme';
 import { useMotionSensor } from '@/hooks/use-motion-sensor';
 import { useRecipes } from '@/hooks/use-recipes';
 import type { Recipe } from '@/types/recipe';
@@ -74,15 +75,8 @@ export default function SensorScreen() {
         </TouchableOpacity>
         <View style={s.appBarTitleWrap}>
           <Text style={s.appBarTitle}>Sensor Perangkat</Text>
-          <Text style={s.appBarSub}>Week 7 • Accelerometer & Shake API</Text>
+          <Text style={s.appBarSub}>Accelerometer</Text>
         </View>
-        <TouchableOpacity
-          style={s.cameraShortcut}
-          onPress={() => router.push('/scan')}
-          activeOpacity={0.8}
-        >
-          <MaterialIcons name="photo-camera" size={20} color={colors.primary} />
-        </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={s.scrollContent} showsVerticalScrollIndicator={false}>
@@ -108,6 +102,23 @@ export default function SensorScreen() {
             </Text>
           )}
         </View>
+
+        <TouchableOpacity
+          style={s.cameraCardLink}
+          onPress={() => router.push('/scan')}
+          activeOpacity={0.8}
+        >
+          <View style={s.cameraCardLeft}>
+            <View style={s.cameraIconCircle}>
+              <MaterialIcons name="qr-code-scanner" size={24} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.cameraCardTitle}>Buka Sensor Kamera</Text>
+              <Text style={s.cameraCardSub}>Scan barcode kemasan atau foto bahan makanan</Text>
+            </View>
+          </View>
+          <MaterialIcons name="chevron-right" size={24} color={colors.textMuted} />
+        </TouchableOpacity>
 
         <View style={s.metricsRow}>
           <View style={[s.metricCard, { borderTopColor: AXIS_COLORS.x }]}>
@@ -273,23 +284,6 @@ export default function SensorScreen() {
             </View>
           )}
         </View>
-
-        <TouchableOpacity
-          style={s.cameraCardLink}
-          onPress={() => router.push('/scan')}
-          activeOpacity={0.8}
-        >
-          <View style={s.cameraCardLeft}>
-            <View style={s.cameraIconCircle}>
-              <MaterialIcons name="qr-code-scanner" size={24} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={s.cameraCardTitle}>Buka Sensor Kamera</Text>
-              <Text style={s.cameraCardSub}>Scan barcode kemasan atau foto bahan makanan</Text>
-            </View>
-          </View>
-          <MaterialIcons name="chevron-right" size={24} color={colors.textMuted} />
-        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -329,17 +323,10 @@ function createStyles(colors: AppThemeColors, isDark: boolean) {
       color: colors.textSecondary,
       fontWeight: '600',
     },
-    cameraShortcut: {
-      padding: 8,
-      borderRadius: 99,
-      backgroundColor: colors.primarySoftBg,
-      borderWidth: 1,
-      borderColor: colors.primarySoftBorder,
-    },
     scrollContent: {
       padding: 16,
       gap: 16,
-      paddingBottom: 40,
+      paddingBottom: BottomTabInset + 32,
     },
     statusCard: {
       backgroundColor: colors.surface,

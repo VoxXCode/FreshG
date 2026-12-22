@@ -77,8 +77,6 @@ export interface TranslationDictionary {
     openTipsRecipes: string;
     minSuffix: string;
     savePrefix: string;
-    bannerDealsBtn: string;
-    bannerExploreBtn: string;
   };
   stok: {
     title: string;
@@ -374,8 +372,6 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       openTipsRecipes: 'Open Tips & Recipes',
       minSuffix: 'Min',
       savePrefix: 'Save',
-      bannerDealsBtn: 'GRAB THE DEALS',
-      bannerExploreBtn: 'EXPLORE',
     },
     stok: {
       title: 'Ingredient Stock',
@@ -691,8 +687,6 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       openTipsRecipes: 'Buka Tips & Resep',
       minSuffix: 'Mnt',
       savePrefix: 'Hemat',
-      bannerDealsBtn: 'AMBIL PROMO',
-      bannerExploreBtn: 'JELAJAHI',
     },
     stok: {
       title: 'Stok Bahan',

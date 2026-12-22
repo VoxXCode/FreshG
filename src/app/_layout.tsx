@@ -10,6 +10,7 @@ import { AuthProvider, useAuth } from '@/context/auth-context';
 import { IngredientsProvider } from '@/context/ingredients-context';
 import { PreferencesProvider, usePreferences } from '@/context/preferences-context';
 import { NotificationCenterProvider, useNotificationCenter } from '@/context/notification-context';
+import { UserLocationProvider } from '@/context/user-location-context';
 import { AppThemeProvider, useAppTheme } from '@/context/theme-context';
 import { useAppState } from '@/hooks/use-app-state';
 
@@ -124,7 +125,6 @@ function MainNavigation() {
         <Tabs.Screen name="notifikasi"          options={{ title: 'Notification', href: null }} />
         <Tabs.Screen name="setting-notifikasi"  options={{ title: 'Notification Settings', href: null }} />
         <Tabs.Screen name="password-security"   options={{ title: 'Password & Security', href: null }} />
-        <Tabs.Screen name="tips"                options={{ title: 'Tips & Resep', href: null }} />
         <Tabs.Screen name="lokasi"      options={{ href: null }} />
         <Tabs.Screen name="sensor"      options={{ href: null }} />
         <Tabs.Screen name="scan"        options={{ href: null }} />
@@ -141,11 +141,13 @@ export default function RootLayout() {
     <AppThemeProvider>
       <AuthProvider>
         <PreferencesProvider>
-          <NotificationCenterProvider>
-            <IngredientsProvider>
-              <MainNavigation />
-            </IngredientsProvider>
-          </NotificationCenterProvider>
+          <UserLocationProvider>
+            <NotificationCenterProvider>
+              <IngredientsProvider>
+                <MainNavigation />
+              </IngredientsProvider>
+            </NotificationCenterProvider>
+          </UserLocationProvider>
         </PreferencesProvider>
       </AuthProvider>
     </AppThemeProvider>

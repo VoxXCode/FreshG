@@ -73,7 +73,7 @@ export function usePushNotifications() {
       } else if (preset === 'recipe') {
         title = 'FreshG: Rekomendasi Menu Hari Ini!';
         body = 'Ada resep Rendang Daging Sapi & Sayur Segar dari TheMealDB.';
-        data = { screen: '/tips', type: 'recipe_recommendation', category: 'Beef' };
+        data = { screen: '/', type: 'recipe_recommendation', category: 'Beef' };
       } else if (preset === 'todo') {
         title = 'FreshG: Pengingat Daftar Belanja';
         body = 'Ada 3 bahan belanjaan yang belum Anda beli di pasar.';

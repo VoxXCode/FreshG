@@ -25,6 +25,7 @@ import * as Clipboard from 'expo-clipboard';
 import LocationMap from '@/components/location-map';
 import { BottomTabInset } from '@/constants/theme';
 import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
+import { useUserLocation } from '@/context/user-location-context';
 import { locationPermissionStorage } from '@/utils/location-permission-storage';
 import {
   MALANG_STORES,
@@ -218,6 +219,7 @@ async function resolveDeviceLocation(): Promise<LocationFetchResult> {
 export default function LokasiScreen() {
   const router = useRouter();
   const { colors, isDark } = useAppTheme();
+  const { setSelectedLocation } = useUserLocation();
   const s = useMemo(() => createStyles(colors), [colors]);
 
   const scrollRef = useRef<ScrollView>(null);
@@ -250,6 +252,29 @@ export default function LokasiScreen() {
       setGateMode('ready');
       setNowDate(new Date());
       void locationPermissionStorage.save('granted');
+
+      const { latitude, longitude } = result.coords;
+      const updateAddressLabel = async () => {
+        try {
+          if (Platform.OS !== 'web') {
+            const results = await Location.reverseGeocodeAsync({ latitude, longitude });
+            if (results && results.length > 0) {
+              const item = results[0];
+              const area = item.district || item.street || item.name;
+              const city = item.city;
+              const simpleParts = Array.from(new Set([area, city].filter(Boolean)));
+              if (simpleParts.length > 0) {
+                setSelectedLocation(simpleParts.join(', '), result.coords);
+                return;
+              }
+            }
+          }
+        } catch {
+          // Fallback ke label singkat jika reverse geocode gagal
+        }
+        setSelectedLocation('Lokasi GPS Aktif', result.coords);
+      };
+      void updateAddressLabel();
     } else if (result.permissionDenied) {
       setPermissionDenied(true);
       setErrorMsg(result.message);
@@ -262,7 +287,7 @@ export default function LokasiScreen() {
     }
     setIsLoading(false);
     setRefreshing(false);
-  }, []);
+  }, [setSelectedLocation]);
 
   const runLocationFetch = useCallback(
     async (mode: 'manual' | 'refresh') => {
@@ -434,13 +459,16 @@ export default function LokasiScreen() {
   }, []);
 
   const handleSelectManualDistrict = useCallback((district: MalangKecamatanOption) => {
-    setUserLocation({
+    const districtCoords: LocationCoordinates = {
       latitude: district.lat,
       longitude: district.lng,
       accuracy: null,
       timestamp: Date.now(),
-    });
-    setManualLabel(`Kec. ${district.nama}, Malang`);
+    };
+    const label = `Kec. ${district.nama}, Malang`;
+    setUserLocation(districtCoords);
+    setManualLabel(label);
+    setSelectedLocation(label, districtCoords);
     setPermissionDenied(false);
     setErrorMsg(null);
     setIsLoading(false);
@@ -453,7 +481,7 @@ export default function LokasiScreen() {
         void locationPermissionStorage.save('later');
       }
     });
-  }, []);
+  }, [setSelectedLocation]);
 
   const isInsideMalang = useMemo(() => {
     if (!userLocation) return false;
