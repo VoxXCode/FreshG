@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -6,10 +6,13 @@ import {
   ScrollView,
   TextInput,
   TouchableOpacity,
-  Alert,
   StatusBar,
   Dimensions,
   Platform,
+  Modal,
+  ActivityIndicator,
+  Animated,
+  Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -30,9 +33,11 @@ import { BottomTabInset } from '@/constants/theme';
 import { useAuth } from '@/hooks/use-auth';
 import { usePreferences } from '@/context/preferences-context';
 import { useNotificationCenter } from '@/context/notification-context';
+import { useUserLocation } from '@/context/user-location-context';
 import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
 import { useAppTranslation } from '@/constants/translations';
 import { useIngredients } from '@/hooks/use-ingredients';
+import { mealApi, type MealDetail } from '@/data/services/meal-api';
 import { ApiStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
 
@@ -50,6 +55,25 @@ interface RecipeTip {
   tipMessage: string;
   imageUrl: string;
   matchBadge: string;
+  mealId?: string;
+}
+
+function mapIngredientToMealQuery(name: string, category: Category): string {
+  const lower = name.toLowerCase();
+  if (lower.includes('ayam') || lower.includes('chicken')) return 'chicken';
+  if (lower.includes('sapi') || lower.includes('daging') || lower.includes('beef')) return 'beef';
+  if (lower.includes('ikan') || lower.includes('salmon') || lower.includes('udang') || lower.includes('fish')) return 'fish';
+  if (lower.includes('telur') || lower.includes('egg')) return 'egg';
+  if (lower.includes('pasta') || lower.includes('mie')) return 'pasta';
+  if (lower.includes('susu') || lower.includes('keju') || lower.includes('cheese')) return 'cheese';
+  if (lower.includes('bayam') || lower.includes('wortel') || lower.includes('tomat') || lower.includes('sayur')) return 'soup';
+  if (lower.includes('apel') || lower.includes('pisang') || lower.includes('buah')) return 'apple';
+
+  if (category === 'Daging & Olahan') return 'beef';
+  if (category === 'Sayuran') return 'soup';
+  if (category === 'Susu & Telur') return 'egg';
+  if (category === 'Buah-buahan') return 'apple';
+  return 'chicken';
 }
 
 function getDeterministicMeta(id: string, name: string) {
@@ -255,10 +279,16 @@ const RecipeTipCard = React.memo(function RecipeTipCard({
         <Text style={s.savingText} numberOfLines={1}>
           {tip.savingLabel}
         </Text>
-        <View style={s.btnAction}>
-          <MaterialCommunityIcons name="silverware-fork-knife" size={14} color={colors.primary} />
-        </View>
       </View>
+
+      <TouchableOpacity
+        style={s.startCookBtn}
+        activeOpacity={0.8}
+        onPress={() => onOpen(tip)}
+      >
+        <Text style={s.startCookBtnTxt}>Mulai Memasak</Text>
+        <MaterialIcons name="arrow-forward" size={14} color={colors.primary} />
+      </TouchableOpacity>
     </TouchableOpacity>
   );
 });
@@ -274,6 +304,7 @@ export default function HomeScreen() {
     toggleFavoriteTip: toggleFavorite,
   } = usePreferences();
   const { unreadCount, addNotification, syncIngredientAlerts } = useNotificationCenter();
+  const { locationLabel } = useUserLocation();
   const { data, loading, isRetrying, error, refetch } = useIngredients();
 
   useEffect(() => {
@@ -287,14 +318,85 @@ export default function HomeScreen() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('see_all');
+  const [recipeModalVisible, setRecipeModalVisible] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [selectedMealDetail, setSelectedMealDetail] = useState<MealDetail | null>(null);
+  const [modalFallbackTitle, setModalFallbackTitle] = useState('Detail Resep');
+  const [mealListByQuery, setMealListByQuery] = useState<
+    Record<string, { id: string; imageUrl: string }[]>
+  >({});
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [sheetTranslateY] = useState(() => new Animated.Value(0));
+  const dragStartYRef = useRef(0);
+  const activeRecipeReqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      activeRecipeReqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!data || data.length === 0) return;
+
+    let isCancelled = false;
+    const uniqueQueries = Array.from(
+      new Set(
+        data
+          .filter(i => i.status === 'active')
+          .map(i => mapIngredientToMealQuery(i.name, i.category))
+      )
+    );
+
+    const loadMealThumbs = async () => {
+      const entries = await Promise.all(
+        uniqueQueries.map(async q => {
+          try {
+            let res = await mealApi.searchRecipes(q);
+            if (res.length === 0 && q !== 'chicken') {
+              res = await mealApi.searchRecipes('chicken');
+            }
+            return [q, res.map(r => ({ id: r.id, imageUrl: r.imageUrl }))] as const;
+          } catch {
+            return [q, [] as { id: string; imageUrl: string }[]] as const;
+          }
+        })
+      );
+
+      if (isCancelled) return;
+      const nextMap: Record<string, { id: string; imageUrl: string }[]> = {};
+      for (const [q, list] of entries) {
+        if (list.length > 0) {
+          nextMap[q] = list;
+        }
+      }
+      setMealListByQuery(nextMap);
+    };
+
+    void loadMealThumbs();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [data]);
 
   const apiRecipeTips = useMemo<RecipeTip[]>(() => {
     if (!data) return [];
+    const queryCounter: Record<string, number> = {};
     return data
       .filter(i => i.status === 'active')
       .map(i => {
         const daysLeft = getDaysUntilExpiry(i.expiryDate);
         const meta = getDeterministicMeta(i.id, i.name);
+        const query = mapIngredientToMealQuery(i.name, i.category);
+        const candidates = mealListByQuery[query];
+        const idx = queryCounter[query] ?? 0;
+        queryCounter[query] = idx + 1;
+        const matchedMeal =
+          candidates && candidates.length > 0
+            ? candidates[idx % candidates.length]
+            : undefined;
+
         return {
           id: `ing-${i.id}`,
           name: `${t.home.tipCreatePrefix} ${i.name}`,
@@ -305,11 +407,14 @@ export default function HomeScreen() {
           savingLabel: meta.savingLabel.replace('Hemat', t.home.savePrefix),
           usedIngredients: `${i.name} (${i.storageLocation})`,
           tipMessage: `${t.home.tipMsgPrefix} ${i.name} ${daysLeft <= 0 ? t.home.tipLeftToday : `${daysLeft} ${t.home.tipDaysLeftSuffix}`}. ${t.home.tipMsgSuffix}`,
-          imageUrl: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=500&q=80',
+          imageUrl:
+            matchedMeal?.imageUrl ||
+            'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=500&q=80',
           matchBadge: daysLeft <= 2 ? t.home.tipCookSoon : t.home.tipFridgeStock,
+          mealId: matchedMeal?.id,
         };
       });
-  }, [data, t]);
+  }, [data, t, mealListByQuery]);
 
   const allTips = useMemo<RecipeTip[]>(() => {
     const map = new Map<string, RecipeTip>();
@@ -344,19 +449,103 @@ export default function HomeScreen() {
     return pairs;
   }, [filteredTips]);
 
-  const handleOpenRecipeTip = useCallback((tip: RecipeTip) => {
-    Alert.alert(
-      tip.name,
-      `💡 ${t.home.alertTipHeader}\n${tip.tipMessage}\n\n🥗 ${t.home.alertIngredientsHeader}\n${tip.usedIngredients}\n\n⏱ ${t.home.alertEstCookTime} ${tip.cookTime}\n💰 ${t.home.alertEstSavings} ${tip.savingLabel}`,
-      [
-        { text: t.common.close, style: 'cancel' },
-        {
-          text: t.home.openTipsRecipes,
-          onPress: () => router.push('/tips'),
-        },
-      ]
-    );
-  }, [router, t]);
+  const handleCloseRecipeModal = useCallback(() => {
+    activeRecipeReqRef.current += 1;
+    sheetTranslateY.setValue(0);
+    setSheetExpanded(false);
+    setRecipeModalVisible(false);
+    setSelectedMealDetail(null);
+    setDetailLoading(false);
+  }, [sheetTranslateY]);
+
+  const handleSheetResponderGrant = useCallback((pageY: number) => {
+    dragStartYRef.current = pageY;
+  }, []);
+
+  const handleSheetResponderMove = useCallback(
+    (pageY: number) => {
+      const dy = pageY - dragStartYRef.current;
+      if (dy > 0) {
+        sheetTranslateY.setValue(dy);
+      } else {
+        sheetTranslateY.setValue(Math.max(dy * 0.25, -24));
+      }
+    },
+    [sheetTranslateY]
+  );
+
+  const handleSheetResponderRelease = useCallback(
+    (pageY: number) => {
+      const dy = pageY - dragStartYRef.current;
+      if (dy < -45) {
+        setSheetExpanded(true);
+        Animated.spring(sheetTranslateY, {
+          toValue: 0,
+          useNativeDriver: true,
+          bounciness: 4,
+        }).start();
+        return;
+      }
+
+      if (dy > 110) {
+        Animated.timing(sheetTranslateY, {
+          toValue: 500,
+          duration: 180,
+          useNativeDriver: true,
+        }).start(() => {
+          handleCloseRecipeModal();
+        });
+        return;
+      }
+
+      if (dy > 40) {
+        setSheetExpanded(false);
+      }
+
+      Animated.spring(sheetTranslateY, {
+        toValue: 0,
+        useNativeDriver: true,
+        bounciness: 4,
+      }).start();
+    },
+    [sheetTranslateY, handleCloseRecipeModal]
+  );
+
+  const handleOpenRecipeTip = useCallback(async (tip: RecipeTip) => {
+    const reqId = ++activeRecipeReqRef.current;
+    sheetTranslateY.setValue(0);
+    setSheetExpanded(false);
+    setModalFallbackTitle(tip.name);
+    setSelectedMealDetail(null);
+    setDetailLoading(true);
+    setRecipeModalVisible(true);
+
+    try {
+      let targetMealId = tip.mealId;
+      if (!targetMealId) {
+        const query = mapIngredientToMealQuery(tip.usedIngredients, tip.category);
+        let recipes = await mealApi.searchRecipes(query);
+        if (recipes.length === 0 && query !== 'chicken') {
+          recipes = await mealApi.searchRecipes('chicken');
+        }
+        targetMealId = recipes[0]?.id;
+      }
+
+      if (activeRecipeReqRef.current !== reqId) return;
+
+      if (targetMealId) {
+        const detail = await mealApi.getRecipeDetail(targetMealId);
+        if (activeRecipeReqRef.current !== reqId) return;
+        setSelectedMealDetail(detail);
+      }
+    } catch (err) {
+      console.warn('[HomeScreen] Gagal memuat detail resep:', err);
+    } finally {
+      if (activeRecipeReqRef.current === reqId) {
+        setDetailLoading(false);
+      }
+    }
+  }, [sheetTranslateY]);
 
   const handleSelectCategory = useCallback((id: string) => {
     setSelectedCategory(id);
@@ -374,7 +563,7 @@ export default function HomeScreen() {
           iconName: 'heart-outline',
           iconColor: '#e11d48',
           iconBg: '#ffe4e6',
-          targetScreen: '/tips',
+          targetScreen: '/',
         });
       }
     }
@@ -393,8 +582,8 @@ export default function HomeScreen() {
             accessibilityLabel={t.home.selectLocationA11y}
           >
             <MaterialIcons name="location-on" size={17} color={colors.primary} />
-            <Text style={s.locationText} numberOfLines={1}>
-              {t.home.addLocationFirst}
+            <Text style={s.locationText} numberOfLines={1} ellipsizeMode="tail">
+              {locationLabel || t.home.addLocationFirst}
             </Text>
             <Feather name="chevron-right" size={15} color={colors.textSecondary} />
           </TouchableOpacity>
@@ -480,16 +669,9 @@ export default function HomeScreen() {
                 <Text style={s.bannerTitle}>
                   {'Fresh Deals,\nFresh Groceries!'}
                 </Text>
-                <Text style={s.bannerSubtitle} numberOfLines={2}>
+                <Text style={s.bannerSubtitle} numberOfLines={3}>
                   Up to 50% off on your favorite essentials. Shop now and save big!
                 </Text>
-                <TouchableOpacity
-                  style={s.bannerBtn}
-                  activeOpacity={0.85}
-                  onPress={() => router.push('/todo')}
-                >
-                  <Text style={s.bannerBtnText}>{t.home.bannerDealsBtn}</Text>
-                </TouchableOpacity>
               </View>
             </View>
 
@@ -504,16 +686,9 @@ export default function HomeScreen() {
                 <Text style={s.bannerTitle}>
                   {'Sweet Deals\non Fruits!'}
                 </Text>
-                <Text style={s.bannerSubtitle} numberOfLines={2}>
+                <Text style={[s.bannerSubtitle, { color: '#ffe4e6' }]} numberOfLines={3}>
                   Enjoy delicious vitamin-packed seasonal fruits. Fresh & crisp every day!
                 </Text>
-                <TouchableOpacity
-                  style={s.bannerBtn}
-                  activeOpacity={0.85}
-                  onPress={() => setSelectedCategory('fruits')}
-                >
-                  <Text style={[s.bannerBtnText, { color: '#881337' }]}>{t.home.bannerExploreBtn}</Text>
-                </TouchableOpacity>
               </View>
             </View>
           </ScrollView>
@@ -589,6 +764,98 @@ export default function HomeScreen() {
           </ApiStateView>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={recipeModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={handleCloseRecipeModal}
+      >
+        <Pressable style={s.modalBackdrop} onPress={handleCloseRecipeModal}>
+          <Animated.View
+            style={[
+              s.modalContainer,
+              { maxHeight: sheetExpanded ? '94%' : '76%' },
+              { transform: [{ translateY: sheetTranslateY }] },
+            ]}
+            onStartShouldSetResponder={() => true}
+          >
+            <View
+              onStartShouldSetResponder={() => true}
+              onMoveShouldSetResponder={() => true}
+              onResponderGrant={(e) => handleSheetResponderGrant(e.nativeEvent.pageY)}
+              onResponderMove={(e) => handleSheetResponderMove(e.nativeEvent.pageY)}
+              onResponderRelease={(e) => handleSheetResponderRelease(e.nativeEvent.pageY)}
+            >
+              <View style={s.sheetHandleWrap}>
+                <View style={s.sheetHandleBar} />
+              </View>
+
+              <View style={s.modalHeader}>
+                <View style={{ flex: 1 }}>
+                  <View style={s.modalBadgeRow}>
+                    <View style={s.liveDot} />
+                  </View>
+                  <Text style={s.modalTitle} numberOfLines={1}>
+                    {selectedMealDetail?.strMeal || modalFallbackTitle}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={s.modalCloseBtn}
+                  onPress={handleCloseRecipeModal}
+                >
+                  <MaterialIcons name="close" size={22} color={colors.textPrimary} />
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {detailLoading ? (
+              <View style={s.modalLoadingWrap}>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <Text style={s.modalLoadingTxt}>Memuat takaran bahan & langkah memasak...</Text>
+              </View>
+            ) : selectedMealDetail ? (
+              <ScrollView style={s.modalScroll} showsVerticalScrollIndicator={false}>
+                <Image
+                  source={{ uri: selectedMealDetail.strMealThumb }}
+                  style={s.modalHeroImg}
+                  contentFit="cover"
+                />
+                <View style={s.modalBody}>
+                  <View style={s.modalTagRow}>
+                    <View style={s.modalTagPill}>
+                      <MaterialIcons name="restaurant" size={12} color={colors.primary} />
+                      <Text style={s.modalTagTxt}>{selectedMealDetail.strCategory}</Text>
+                    </View>
+                    <View style={s.modalTagPill}>
+                      <MaterialIcons name="public" size={12} color={colors.primary} />
+                      <Text style={s.modalTagTxt}>{selectedMealDetail.strArea}</Text>
+                    </View>
+                  </View>
+
+                  <Text style={s.modalSectionTitle}>Bahan & Takaran</Text>
+                  <View style={s.modalIngredientsList}>
+                    {selectedMealDetail.ingredients.map((ing, idx) => (
+                      <View key={idx} style={s.modalIngRow}>
+                        <MaterialIcons name="check-circle" size={16} color={colors.primary} />
+                        <Text style={s.modalIngMeasure}>{ing.measure}</Text>
+                        <Text style={s.modalIngName}>{ing.name}</Text>
+                      </View>
+                    ))}
+                  </View>
+
+                  <Text style={[s.modalSectionTitle, { marginTop: 18 }]}>Langkah Memasak</Text>
+                  <Text style={s.modalInstructions}>{selectedMealDetail.strInstructions}</Text>
+                </View>
+              </ScrollView>
+            ) : (
+              <View style={s.modalLoadingWrap}>
+                <Text style={s.modalLoadingTxt}>Detail resep tidak ditemukan.</Text>
+              </View>
+            )}
+          </Animated.View>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -622,12 +889,14 @@ function createStyles(C: AppThemeColors) {
       paddingBottom: 8,
     },
     locationLeft: {
+      flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      flexShrink: 1,
+      gap: 5,
     },
     locationText: {
+      flexShrink: 1,
       fontSize: 13,
       fontWeight: '700',
       color: C.textPrimary,
@@ -639,7 +908,8 @@ function createStyles(C: AppThemeColors) {
       borderRadius: 99,
       paddingHorizontal: 10,
       paddingVertical: 4,
-      maxWidth: '45%',
+      flexShrink: 0,
+      maxWidth: '38%',
     },
     userGreetingText: {
       fontSize: 11,
@@ -752,56 +1022,37 @@ function createStyles(C: AppThemeColors) {
       right: 0,
       top: 0,
       bottom: 0,
-      width: '56%',
+      width: '46%',
     },
     bannerLeftBase: {
       position: 'absolute',
       left: 0,
       top: 0,
       bottom: 0,
-      width: '52%',
+      width: '58%',
       backgroundColor: '#064e3b',
     },
     bannerContent: {
-      width: '68%',
+      width: '57%',
       height: '100%',
       paddingLeft: 18,
-      paddingVertical: 14,
+      paddingRight: 10,
+      paddingVertical: 16,
       justifyContent: 'center',
       zIndex: 2,
     },
     bannerTitle: {
-      fontSize: 19,
+      fontSize: 18,
       fontWeight: '800',
       color: '#ffffff',
-      lineHeight: 24,
+      lineHeight: 23,
       letterSpacing: -0.3,
     },
     bannerSubtitle: {
-      fontSize: 11,
+      fontSize: 11.5,
       color: '#d1fae5',
-      marginTop: 4,
-      marginBottom: 12,
-      lineHeight: 16,
-      maxWidth: '90%',
-    },
-    bannerBtn: {
-      alignSelf: 'flex-start',
-      backgroundColor: '#ffffff',
-      paddingHorizontal: 14,
-      paddingVertical: 7,
-      borderRadius: 20,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.12,
-      shadowRadius: 3,
-      elevation: 2,
-    },
-    bannerBtnText: {
-      color: '#064e3b',
-      fontSize: 10,
-      fontWeight: '800',
-      letterSpacing: 0.4,
+      marginTop: 7,
+      lineHeight: 16.5,
     },
 
     categoriesSection: {
@@ -982,6 +1233,155 @@ function createStyles(C: AppThemeColors) {
       backgroundColor: C.primarySoftBg,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    startCookBtn: {
+      marginTop: 8,
+      backgroundColor: C.primarySoftBg,
+      borderRadius: 10,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    startCookBtnTxt: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: C.primary,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.5)',
+      justifyContent: 'flex-end',
+    },
+    modalContainer: {
+      backgroundColor: C.surface,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      maxHeight: '85%',
+      overflow: 'hidden',
+    },
+    sheetHandleWrap: {
+      alignItems: 'center',
+      paddingTop: 10,
+      paddingBottom: 4,
+    },
+    sheetHandleBar: {
+      width: 44,
+      height: 5,
+      borderRadius: 3,
+      backgroundColor: C.border,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 20,
+      paddingVertical: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: C.borderLight,
+    },
+    modalBadgeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginBottom: 4,
+    },
+    liveDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: '#16a34a',
+    },
+    modalBadgeTxt: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: '#16a34a',
+    },
+    modalTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: C.textPrimary,
+    },
+    modalCloseBtn: {
+      padding: 6,
+      borderRadius: 20,
+      backgroundColor: C.surfaceMuted,
+    },
+    modalLoadingWrap: {
+      padding: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 12,
+    },
+    modalLoadingTxt: {
+      fontSize: 13,
+      color: C.textSecondary,
+      textAlign: 'center',
+    },
+    modalScroll: {
+      flexGrow: 0,
+    },
+    modalHeroImg: {
+      width: '100%',
+      height: 200,
+    },
+    modalBody: {
+      padding: 20,
+      paddingBottom: 40,
+    },
+    modalTagRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 16,
+    },
+    modalTagPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: C.primarySoftBg,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 12,
+      gap: 4,
+    },
+    modalTagTxt: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: C.primary,
+    },
+    modalSectionTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: C.textPrimary,
+      marginBottom: 10,
+    },
+    modalIngredientsList: {
+      backgroundColor: C.background,
+      borderRadius: 14,
+      padding: 12,
+      gap: 8,
+    },
+    modalIngRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    modalIngMeasure: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: C.textPrimary,
+      minWidth: 70,
+    },
+    modalIngName: {
+      fontSize: 12,
+      color: C.textSecondary,
+      flex: 1,
+    },
+    modalInstructions: {
+      fontSize: 13,
+      color: C.textSecondary,
+      lineHeight: 20,
     },
   });
 }
