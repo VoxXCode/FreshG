@@ -21,6 +21,7 @@ interface StoredIngredientRecord {
   totalDays: number;
   status: IngredientStatus;
   quantity?: string;
+  price?: number;
   note?: string;
 }
 
@@ -39,6 +40,7 @@ function serializeIngredients(items: Ingredient[]): string {
     totalDays: item.totalDays,
     status: item.status,
     quantity: item.quantity,
+    price: item.price,
     note: item.note,
   }));
   return JSON.stringify(records);
@@ -76,6 +78,10 @@ function parseIngredients(raw: string | null): Ingredient[] {
           totalDays: typeof item.totalDays === 'number' && item.totalDays > 0 ? item.totalDays : 7,
           status: validStatus,
           quantity: typeof item.quantity === 'string' && item.quantity.trim() ? item.quantity : undefined,
+          price:
+            typeof item.price === 'number' && Number.isFinite(item.price) && item.price >= 0
+              ? item.price
+              : undefined,
           note: typeof item.note === 'string' && item.note.trim() ? item.note : undefined,
         };
       });

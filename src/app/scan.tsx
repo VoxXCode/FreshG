@@ -65,6 +65,7 @@ export default function CameraScanScreen() {
     category: Category;
     storageLocation: StorageLocation;
     quantity: string;
+    price: string;
     days: number;
     code: string;
   } | null>(null);
@@ -83,6 +84,7 @@ export default function CameraScanScreen() {
       category: normalizeCategory(mapped.category),
       storageLocation: 'Kulkas',
       quantity: '1 Porsi',
+      price: '',
       days: mapped.days,
       code: mapped.code,
     });
@@ -96,6 +98,7 @@ export default function CameraScanScreen() {
       category: 'Sayuran',
       storageLocation: 'Kulkas',
       quantity: '',
+      price: '',
       days: 7,
       code: 'MANUAL',
     });
@@ -117,6 +120,7 @@ export default function CameraScanScreen() {
         category: normalizeCategory(mapped.category),
         storageLocation: 'Kulkas',
         quantity: '1 Porsi',
+        price: '',
         days: mapped.days,
         code: mapped.code,
       });
@@ -129,6 +133,7 @@ export default function CameraScanScreen() {
       category: 'Sayuran',
       storageLocation: 'Kulkas',
       quantity: '',
+      price: '',
       days: 7,
       code,
     });
@@ -142,12 +147,16 @@ export default function CameraScanScreen() {
       return;
     }
 
+    const priceDigits = scannedItem.price.replace(/[^0-9]/g, '');
+    const parsedPrice = priceDigits ? Number(priceDigits) : undefined;
+
     await addIngredient({
       name: trimmedName,
       category: scannedItem.category,
       storageLocation: scannedItem.storageLocation,
       shelfLifeDays: scannedItem.days,
       quantity: scannedItem.quantity.trim() || undefined,
+      price: parsedPrice,
     });
 
     addNotification({
@@ -320,6 +329,20 @@ export default function CameraScanScreen() {
                 onChangeText={(text) => setScannedItem(prev => (prev ? { ...prev, quantity: text } : null))}
                 placeholder="Contoh: 2 Ikat / 500 Gram"
                 placeholderTextColor="#94a3b8"
+              />
+
+              <Text style={[s.formLabel, { marginTop: 8 }]}>Harga (Rp, opsional)</Text>
+              <TextInput
+                style={s.formInput}
+                value={scannedItem?.price ?? ''}
+                onChangeText={(text) =>
+                  setScannedItem(prev =>
+                    prev ? { ...prev, price: text.replace(/[^0-9]/g, '') } : null
+                  )
+                }
+                placeholder="Contoh: 25000"
+                placeholderTextColor="#94a3b8"
+                keyboardType="number-pad"
               />
 
               <View style={s.expiryRow}>

@@ -125,6 +125,7 @@ function MainNavigation() {
         <Tabs.Screen name="notifikasi"          options={{ title: 'Notification', href: null }} />
         <Tabs.Screen name="setting-notifikasi"  options={{ title: 'Notification Settings', href: null }} />
         <Tabs.Screen name="password-security"   options={{ title: 'Password & Security', href: null }} />
+        <Tabs.Screen name="rekap-keuangan"      options={{ title: 'Rekap Keuangan', href: null }} />
         <Tabs.Screen name="lokasi"      options={{ href: null }} />
         <Tabs.Screen name="sensor"      options={{ href: null }} />
         <Tabs.Screen name="scan"        options={{ href: null }} />

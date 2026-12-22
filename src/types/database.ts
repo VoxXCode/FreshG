@@ -72,6 +72,7 @@ export interface Database {
           total_days: number;
           status: IngredientStatus;
           quantity: string | null;
+          price: number | null;
           note: string | null;
           created_at: string;
           updated_at: string;
@@ -87,6 +88,7 @@ export interface Database {
           total_days?: number;
           status?: IngredientStatus;
           quantity?: string | null;
+          price?: number | null;
           note?: string | null;
           created_at?: string;
           updated_at?: string;
@@ -102,6 +104,7 @@ export interface Database {
           total_days?: number;
           status?: IngredientStatus;
           quantity?: string | null;
+          price?: number | null;
           note?: string | null;
           created_at?: string;
           updated_at?: string;

@@ -23,6 +23,7 @@ export interface Ingredient {
   totalDays: number;
   status: IngredientStatus;
   quantity?: string;
+  price?: number;
   note?: string;
 }
 

@@ -19,6 +19,8 @@ import { Feather, MaterialIcons, MaterialCommunityIcons } from '@expo/vector-ico
 import { BottomTabInset } from '@/constants/theme';
 import { useUserProfile } from '@/hooks/use-user-profile';
 import { useAuth } from '@/hooks/use-auth';
+import { useIngredients } from '@/hooks/use-ingredients';
+import { formatRupiah } from '@/utils/format';
 import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
 import { useAppTranslation } from '@/constants/translations';
 import { DEFAULT_AVATAR_URL } from '@/types/user';
@@ -39,6 +41,16 @@ const AVATAR_PRESETS = [
 export default function ProfileScreen() {
   const router = useRouter();
   const { user: authUser, updateProfile, logout } = useAuth();
+  const { data: ingredients } = useIngredients();
+  const totalActiveStockValue = useMemo(() => {
+    return (ingredients ?? [])
+      .filter((item) => item.status === 'active')
+      .reduce(
+        (sum, item) =>
+          sum + (typeof item.price === 'number' && Number.isFinite(item.price) ? item.price : 0),
+        0
+      );
+  }, [ingredients]);
   const { data: apiUser, loading, isRetrying, error, refetch } = useUserProfile();
   const { isDark, colors, toggleTheme } = useAppTheme();
   const { language: selectedLanguage, toggleLanguage, t } = useAppTranslation();
@@ -249,6 +261,25 @@ export default function ProfileScreen() {
         <View style={s.section}>
           <Text style={s.sectionTitle}>{t.profile.preferencesSection}</Text>
           <View style={s.groupCard}>
+            <TouchableOpacity
+              style={s.itemRow}
+              activeOpacity={0.7}
+              onPress={() => router.push('/rekap-keuangan' as any)}
+            >
+              <View style={s.itemLeft}>
+                <Feather name="pie-chart" size={19} color={colors.textSubtle} style={s.itemIcon} />
+                <Text style={s.itemLabel}>Rekap Keuangan</Text>
+              </View>
+              <View style={s.itemRight}>
+                {totalActiveStockValue > 0 && (
+                  <Text style={s.itemValueText}>{formatRupiah(totalActiveStockValue)}</Text>
+                )}
+                <Feather name="chevron-right" size={18} color={colors.textMuted} />
+              </View>
+            </TouchableOpacity>
+
+            <View style={s.divider} />
+
             <TouchableOpacity
               style={s.itemRow}
               activeOpacity={0.7}

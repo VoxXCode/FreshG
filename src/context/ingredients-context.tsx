@@ -27,6 +27,7 @@ export interface CreateIngredientInput {
   storageLocation?: StorageLocation;
   shelfLifeDays?: number;
   quantity?: string;
+  price?: number;
   note?: string;
 }
 
@@ -39,9 +40,29 @@ export interface IngredientsContextValue {
   addIngredient: (input: CreateIngredientInput) => Promise<Ingredient>;
   updateIngredient: (
     id: string,
-    updates: Partial<Pick<Ingredient, 'name' | 'quantity' | 'storageLocation' | 'category'>>
+    updates: Partial<{
+      name: string;
+      quantity: string | undefined;
+      price: number | null;
+      storageLocation: StorageLocation;
+      category: Category;
+    }>
   ) => Promise<void>;
   updateIngredientStatus: (id: string, status: IngredientStatus) => Promise<void>;
+}
+
+function mergeCachedPrices(remote: Ingredient[], localCache: Ingredient[]): Ingredient[] {
+  const localPriceMap = new Map<string, number>();
+  for (const item of localCache) {
+    if (typeof item.price === 'number' && Number.isFinite(item.price) && item.price >= 0) {
+      localPriceMap.set(item.id, item.price);
+    }
+  }
+  return remote.map((item) => {
+    if (item.price !== undefined) return item;
+    const cachedPrice = localPriceMap.get(item.id);
+    return cachedPrice !== undefined ? { ...item, price: cachedPrice } : item;
+  });
 }
 
 const IngredientsContext = createContext<IngredientsContextValue | null>(null);
@@ -88,9 +109,10 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
         try {
           const remote = await supabaseService.listIngredients(userId);
           if (!isMounted) return;
-          dataRef.current = remote;
-          setData(remote);
-          await ingredientsStorage.save(userId, remote);
+          const merged = mergeCachedPrices(remote, cached);
+          dataRef.current = merged;
+          setData(merged);
+          await ingredientsStorage.save(userId, merged);
         } catch (err) {
           console.warn('[Ingredients] Gagal memuat dari Supabase, menggunakan cache lokal:', err);
           if (isMounted && cached.length === 0) {
@@ -148,10 +170,12 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
 
       const currentUserId = userIdRef.current;
       if (isSupabaseConfigured && currentUserId) {
+        const cached = await ingredientsStorage.load(currentUserId);
         const remote = await supabaseService.listIngredients(currentUserId);
-        dataRef.current = remote;
-        setData(remote);
-        await ingredientsStorage.save(currentUserId, remote);
+        const merged = mergeCachedPrices(remote, cached);
+        dataRef.current = merged;
+        setData(merged);
+        await ingredientsStorage.save(currentUserId, merged);
       } else {
         const items = await ingredientsStorage.load(currentUserId);
         dataRef.current = items;
@@ -182,6 +206,10 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
         totalDays,
         status: 'active',
         quantity: input.quantity?.trim() || undefined,
+        price:
+          typeof input.price === 'number' && Number.isFinite(input.price) && input.price >= 0
+            ? input.price
+            : undefined,
         note: input.note?.trim() || undefined,
       });
 
@@ -202,6 +230,10 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
       totalDays,
       status: 'active',
       quantity: input.quantity?.trim() || undefined,
+      price:
+        typeof input.price === 'number' && Number.isFinite(input.price) && input.price >= 0
+          ? input.price
+          : undefined,
       note: input.note?.trim() || undefined,
     };
 
@@ -215,11 +247,36 @@ export function IngredientsProvider({ children }: { children: React.ReactNode })
   const updateIngredient = useCallback(
     async (
       id: string,
-      updates: Partial<Pick<Ingredient, 'name' | 'quantity' | 'storageLocation' | 'category'>>
+      updates: Partial<{
+        name: string;
+        quantity: string | undefined;
+        price: number | null;
+        storageLocation: StorageLocation;
+        category: Category;
+      }>
     ) => {
       const currentUserId = userIdRef.current;
       const previous = dataRef.current;
-      const next = previous.map((item) => (item.id === id ? { ...item, ...updates } : item));
+      const normalizedPrice =
+        updates.price === null
+          ? undefined
+          : typeof updates.price === 'number' && Number.isFinite(updates.price) && updates.price >= 0
+            ? updates.price
+            : undefined;
+      const next = previous.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              ...(updates.name !== undefined ? { name: updates.name } : {}),
+              ...(updates.quantity !== undefined ? { quantity: updates.quantity } : {}),
+              ...(updates.price !== undefined ? { price: normalizedPrice } : {}),
+              ...(updates.storageLocation !== undefined
+                ? { storageLocation: updates.storageLocation }
+                : {}),
+              ...(updates.category !== undefined ? { category: updates.category } : {}),
+            }
+          : item
+      );
       dataRef.current = next;
       setData(next);
 

@@ -157,7 +157,8 @@ const BottomTabBar = React.memo(function BottomTabBar({
     currentRouteName === 'scan' ||
     currentRouteName === 'notifikasi' ||
     currentRouteName === 'setting-notifikasi' ||
-    currentRouteName === 'password-security'
+    currentRouteName === 'password-security' ||
+    currentRouteName === 'rekap-keuangan'
   ) {
     return null;
   }

@@ -35,6 +35,13 @@ function mapProfileRow(row: ProfileRow, fallbackEmail?: string): UserProfile {
   };
 }
 
+function isMissingPriceColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = error.code ?? '';
+  const message = (error.message ?? '').toLowerCase();
+  return (code === 'PGRST204' || code === '42703') && message.includes('price');
+}
+
 function mapIngredientRow(row: IngredientRow): Ingredient {
   return {
     id: row.id,
@@ -46,6 +53,7 @@ function mapIngredientRow(row: IngredientRow): Ingredient {
     totalDays: row.total_days,
     status: row.status,
     quantity: row.quantity ?? undefined,
+    price: row.price !== null && row.price !== undefined ? Number(row.price) : undefined,
     note: row.note ?? undefined,
   };
 }
@@ -170,26 +178,39 @@ export const supabaseService = {
       totalDays: number;
       status: IngredientStatus;
       quantity?: string;
+      price?: number;
       note?: string;
     }
   ): Promise<Ingredient> {
     const client = getSupabaseClient();
+    const baseInsert: Database['public']['Tables']['ingredients']['Insert'] = {
+      user_id: userId,
+      name: input.name,
+      category: input.category,
+      storage_location: input.storageLocation,
+      added_date: input.addedDate.toISOString(),
+      expiry_date: input.expiryDate.toISOString(),
+      total_days: input.totalDays,
+      status: input.status,
+      quantity: input.quantity ?? null,
+      note: input.note ?? null,
+    };
+
     const { data, error } = await client
       .from('ingredients')
-      .insert({
-        user_id: userId,
-        name: input.name,
-        category: input.category,
-        storage_location: input.storageLocation,
-        added_date: input.addedDate.toISOString(),
-        expiry_date: input.expiryDate.toISOString(),
-        total_days: input.totalDays,
-        status: input.status,
-        quantity: input.quantity ?? null,
-        note: input.note ?? null,
-      })
+      .insert({ ...baseInsert, price: input.price ?? null })
       .select('*')
       .single();
+
+    if (error && isMissingPriceColumnError(error)) {
+      const retry = await client
+        .from('ingredients')
+        .insert(baseInsert)
+        .select('*')
+        .single();
+      if (retry.error) throw retry.error;
+      return { ...mapIngredientRow(retry.data), price: input.price };
+    }
 
     if (error) throw error;
     return mapIngredientRow(data);
@@ -198,23 +219,65 @@ export const supabaseService = {
   async updateIngredient(
     userId: string,
     id: string,
-    updates: Partial<Pick<Ingredient, 'name' | 'quantity' | 'storageLocation' | 'category' | 'status'>>
+    updates: Partial<{
+      name: string;
+      quantity: string | undefined;
+      price: number | null;
+      storageLocation: StorageLocation;
+      category: Category;
+      status: IngredientStatus;
+    }>
   ): Promise<Ingredient> {
     const client = getSupabaseClient();
-    const patch: Database['public']['Tables']['ingredients']['Update'] = {};
-    if (updates.name !== undefined) patch.name = updates.name.trim();
-    if (updates.quantity !== undefined) patch.quantity = updates.quantity?.trim() || null;
-    if (updates.storageLocation !== undefined) patch.storage_location = updates.storageLocation;
-    if (updates.category !== undefined) patch.category = updates.category;
-    if (updates.status !== undefined) patch.status = updates.status;
+    const basePatch: Database['public']['Tables']['ingredients']['Update'] = {};
+    if (updates.name !== undefined) basePatch.name = updates.name.trim();
+    if (updates.quantity !== undefined) basePatch.quantity = updates.quantity?.trim() || null;
+    if (updates.storageLocation !== undefined) basePatch.storage_location = updates.storageLocation;
+    if (updates.category !== undefined) basePatch.category = updates.category;
+    if (updates.status !== undefined) basePatch.status = updates.status;
+
+    const fullPatch: Database['public']['Tables']['ingredients']['Update'] = { ...basePatch };
+    if (updates.price !== undefined) {
+      fullPatch.price =
+        typeof updates.price === 'number' && Number.isFinite(updates.price) && updates.price >= 0
+          ? updates.price
+          : null;
+    }
 
     const { data, error } = await client
       .from('ingredients')
-      .update(patch)
+      .update(fullPatch)
       .eq('id', id)
       .eq('user_id', userId)
       .select('*')
       .single();
+
+    if (error && isMissingPriceColumnError(error)) {
+      const nextPrice =
+        typeof updates.price === 'number' && Number.isFinite(updates.price) && updates.price >= 0
+          ? updates.price
+          : undefined;
+      if (Object.keys(basePatch).length > 0) {
+        const retry = await client
+          .from('ingredients')
+          .update(basePatch)
+          .eq('id', id)
+          .eq('user_id', userId)
+          .select('*')
+          .single();
+        if (retry.error) throw retry.error;
+        return { ...mapIngredientRow(retry.data), price: nextPrice };
+      }
+
+      const existing = await client
+        .from('ingredients')
+        .select('*')
+        .eq('id', id)
+        .eq('user_id', userId)
+        .single();
+      if (existing.error) throw existing.error;
+      return { ...mapIngredientRow(existing.data), price: nextPrice };
+    }
 
     if (error) throw error;
     return mapIngredientRow(data);

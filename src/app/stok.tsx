@@ -23,6 +23,7 @@ import { useAppTheme, type AppThemeColors } from '@/context/theme-context';
 import { useAppTranslation, type TranslationDictionary } from '@/constants/translations';
 import { ApiStateView } from '@/components/ui/api-state-view';
 import { OfflineBanner } from '@/components/ui/offline-banner';
+import { formatRupiah } from '@/utils/format';
 import {
   type Category,
   type Ingredient,
@@ -155,9 +156,16 @@ const IngredientCard = React.memo(function IngredientCard({
       </View>
 
       <View style={s.cardMiddle}>
-        <Text style={s.cardTitle} numberOfLines={1}>
-          {item.name}
-        </Text>
+        <View style={s.cardTitleRow}>
+          <Text style={s.cardTitle} numberOfLines={1}>
+            {item.name}
+          </Text>
+          {typeof item.price === 'number' && item.price > 0 && (
+            <View style={s.cardPricePill}>
+              <Text style={s.cardPriceText}>{formatRupiah(item.price)}</Text>
+            </View>
+          )}
+        </View>
         <View style={s.cardMetaRow}>
           <MaterialIcons
             name="access-time"
@@ -204,10 +212,12 @@ export default function StokScreen() {
   const [editForm, setEditForm] = useState<{
     name: string;
     quantity: string;
+    price: string;
     storageLocation: StorageLocation;
   }>({
     name: '',
     quantity: '',
+    price: '',
     storageLocation: 'Kulkas',
   });
 
@@ -254,30 +264,39 @@ export default function StokScreen() {
     setEditForm({
       name: item.name,
       quantity: item.quantity ?? '',
+      price: typeof item.price === 'number' && item.price > 0 ? String(Math.round(item.price)) : '',
       storageLocation: item.storageLocation,
     });
   }, []);
 
-  const handleSaveEdit = useCallback(() => {
+  const handleSaveEdit = useCallback(async () => {
     if (!editingItem) return;
     if (!editForm.name.trim()) {
       Alert.alert(t.common.attention, t.stok.emptyNameWarning);
       return;
     }
-    void updateIngredient(editingItem.id, {
-      name: editForm.name.trim(),
-      quantity: editForm.quantity.trim() || undefined,
-      storageLocation: editForm.storageLocation,
-    });
-    addNotification({
-      title: `"${editForm.name.trim()}" ${t.stok.notifUpdatedTitle}`,
-      subtitle: `${t.stok.notifSavedIn} ${editForm.storageLocation}${editForm.quantity.trim() ? ` (${editForm.quantity.trim()})` : ''}.`,
-      iconName: 'fridge-outline',
-      iconColor: '#064e3b',
-      iconBg: '#dcfce7',
-      targetScreen: '/stok',
-    });
-    setEditingItem(null);
+    const priceDigits = editForm.price.replace(/[^0-9]/g, '');
+    const parsedPrice = priceDigits ? Number(priceDigits) : null;
+    try {
+      await updateIngredient(editingItem.id, {
+        name: editForm.name.trim(),
+        quantity: editForm.quantity.trim() || undefined,
+        price: parsedPrice,
+        storageLocation: editForm.storageLocation,
+      });
+      addNotification({
+        title: `"${editForm.name.trim()}" ${t.stok.notifUpdatedTitle}`,
+        subtitle: `${t.stok.notifSavedIn} ${editForm.storageLocation}${editForm.quantity.trim() ? ` (${editForm.quantity.trim()})` : ''}.`,
+        iconName: 'fridge-outline',
+        iconColor: '#064e3b',
+        iconBg: '#dcfce7',
+        targetScreen: '/stok',
+      });
+      setEditingItem(null);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan perubahan bahan.';
+      Alert.alert(t.common.error, msg);
+    }
   }, [editingItem, editForm, updateIngredient, addNotification, t]);
 
   const handleDelete = useCallback((item: Ingredient) => {
@@ -522,9 +541,36 @@ export default function StokScreen() {
                       />
                     </View>
                     <View style={s.detailHeaderTextCol}>
-                      <Text style={s.detailItemName} numberOfLines={1}>
-                        {item.name}
-                      </Text>
+                      <View style={s.detailTitleRow}>
+                        <Text style={s.detailItemName} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <TouchableOpacity
+                          style={[
+                            s.detailPricePill,
+                            !(typeof item.price === 'number' && item.price > 0) &&
+                              s.detailPricePillEmpty,
+                          ]}
+                          activeOpacity={0.75}
+                          onPress={() => {
+                            setSelectedItemForDetail(null);
+                            handleOpenEdit(item);
+                          }}
+                          accessibilityLabel="Ubah harga bahan"
+                        >
+                          <Text
+                            style={[
+                              s.detailPriceText,
+                              !(typeof item.price === 'number' && item.price > 0) &&
+                                s.detailPriceTextEmpty,
+                            ]}
+                          >
+                            {typeof item.price === 'number' && item.price > 0
+                              ? formatRupiah(item.price)
+                              : '+ Harga'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
                       <View style={s.detailBadgeRow}>
                         <View style={[s.detailTag, { backgroundColor: visual.bg }]}>
                           <Text style={[s.detailTagText, { color: visual.iconColor }]}>
@@ -678,6 +724,20 @@ export default function StokScreen() {
             </View>
 
             <View style={s.editFormGroup}>
+              <Text style={s.editLabel}>Harga (Rp)</Text>
+              <TextInput
+                style={s.editInput}
+                value={editForm.price}
+                onChangeText={text =>
+                  setEditForm(prev => ({ ...prev, price: text.replace(/[^0-9]/g, '') }))
+                }
+                placeholder="Contoh: 25000"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="number-pad"
+              />
+            </View>
+
+            <View style={s.editFormGroup}>
               <Text style={s.editLabel}>{t.stok.storageZone}</Text>
               <View style={s.editLocRow}>
                 {(['Kulkas', 'Freezer', 'Suhu Ruang'] as StorageLocation[]).map(loc => {
@@ -706,7 +766,7 @@ export default function StokScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={s.editSaveBtn}
-                onPress={handleSaveEdit}
+                onPress={() => void handleSaveEdit()}
                 activeOpacity={0.8}
               >
                 <MaterialIcons name="check" size={16} color="#ffffff" />
@@ -866,11 +926,31 @@ function createStyles(C: AppThemeColors) {
       justifyContent: 'center',
       gap: 5,
     },
+    cardTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
     cardTitle: {
       fontSize: 16,
       fontWeight: '700',
       color: C.textHeading,
       letterSpacing: -0.2,
+      flexShrink: 1,
+    },
+    cardPricePill: {
+      backgroundColor: C.primarySoftBg,
+      borderWidth: 1,
+      borderColor: C.primarySoftBorder,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+      flexShrink: 0,
+    },
+    cardPriceText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: C.textBrand,
     },
     cardMetaRow: {
       flexDirection: 'row',
@@ -933,12 +1013,43 @@ function createStyles(C: AppThemeColors) {
     detailHeaderTextCol: {
       flex: 1,
       marginLeft: 14,
+      marginRight: 8,
       gap: 6,
+    },
+    detailTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flexWrap: 'wrap',
     },
     detailItemName: {
       fontSize: 18,
       fontWeight: '800',
       color: C.textHeading,
+      flexShrink: 1,
+    },
+    detailPricePill: {
+      backgroundColor: C.primarySoftBg,
+      borderWidth: 1,
+      borderColor: C.primarySoftBorder,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 999,
+      flexShrink: 0,
+    },
+    detailPricePillEmpty: {
+      backgroundColor: C.surfaceAlt,
+      borderColor: C.border,
+    },
+    detailPriceText: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: C.textBrand,
+    },
+    detailPriceTextEmpty: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: C.textSecondary,
     },
     detailBadgeRow: {
       flexDirection: 'row',
